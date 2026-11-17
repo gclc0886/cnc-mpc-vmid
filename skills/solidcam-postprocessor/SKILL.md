@@ -126,7 +126,7 @@ endp
 
 **Diagnosis:** dump variables (see "Diagnostic dump" below). Seen values at the cut point of face 1:
 `zpos=-48.493 ypos=0` | `zhpos=47.433 yhpos=-10.082` | `rotate_angle_x=first_axis_angle=168`.
-`(yhpos, zhpos)` of the cut and retract points lie on one ray at −12° (radius 48.493 and 90) → the slot is at part angle θ−180. With a right-hand table rotation about +X, A = part angle to bring under the tool = θ−180 = −12 → A348. (First derived as A=12 from CNC-Trainer, whose `Matrix4x4.inverse()` did not invert rotations — mirrored; the symmetric rotor hid it.)
+`(yhpos, zhpos)` of the cut and retract points lie on one ray at −12° (radius 48.493 and 90) → the slot is at part angle θ−180. On DMC635 machine A = −(part angle to bring under the tool) (confirmed on the machine: `G0 A60` brings up the face of Rotation-list position 60), so A = 180−θ = 12.
 
 **The side is per CAM job, not per machine.** A second part (hex prism, spiral-milled holes on 6 faces) had the tool on the face CS **+Z** side. A hardcoded flip turned that program into a crash (all Z negative). So the post must decide per face.
 
@@ -134,12 +134,12 @@ endp
 
 | Face CS | Y | Z | A | G41/G42 |
 |---|---|---|---|---|
-| tool on +Z (`zpos > 0` at clearance) | `ypos` | `zpos` | `angle` | as is |
-| tool on −Z (`zpos < 0` at clearance) | `-ypos` | `-zpos` | `angle - 180` | swapped (Y mirrored) |
+| tool on +Z (`zpos > 0` at clearance) | `ypos` | `zpos` | `-angle` | as is |
+| tool on −Z (`zpos < 0` at clearance) | `-ypos` | `-zpos` | `180 - angle` | swapped (Y mirrored) |
 
-A = angle of the part point brought under the tool (`(yhpos,zhpos) = R·(sin φ, cos φ)`), table turning right-hand about +X. This is the same convention as `apos` in wrapping (dump: `apos=202.051` ↔ `hpos=(-13.139,-32.437)`), so indexing and wrapping agree with each other. Both rows checked numerically on dumps (hex, rotor, cylinder part). **Confirmed on the real machine (2026-11-17):** A0 → A90 turns the top of the part toward Y− (operator) = right-hand about +X, so this sign is correct for DMC635. See "A direction is decided by the post" below for why only the machine can tell.
+Machine A = −φ, where φ is the part angle of the point to bring under the tool (`(yhpos,zhpos) = R·(sin φ, cos φ)`); the DMC635 table turns like an ISO table (A' = left-hand about +X). Wrapping uses the same sign: A = −apos (`apos` is the part angle, e.g. `apos=202.051` ↔ `hpos=(-13.139,-32.437)`). **Confirmed on the machine (2026-11-17):** `G0 A60` brings up the face of Rotation-list position 60. See "A direction is decided by the post" below for why only the machine can tell.
 
-**A range (non-modulo axis, DMC635):** indexing outputs the absolute face angle normalized to 0…360, no accumulation (so the table may run back almost a full turn, e.g. `A348 → A0`); wrapping accumulates via `dapos` up to the 3600 limit. The axis counter lives in the control: a post can't "reset" it without motion except with `PRESETON` (rejected by the user).
+**A range (non-modulo axis, DMC635):** indexing outputs the absolute face angle normalized to 0…360, no accumulation (so the table may run back almost a full turn, e.g. `A348 → A0`); wrapping outputs A = −apos (accumulating −dapos), so A decreases: the job starts `wrap_reserve` (720°) higher (same orientation), and a value below 0 is written to the program as an error instead of jumping +360 in the middle of a cut. Limit 3600. The axis counter lives in the control: a post can't "reset" it without motion except with `PRESETON` (rejected by the user).
 
 **Fix pattern (retract + A deferred to the first move of the face):**
 ```gppl
@@ -152,10 +152,10 @@ A = angle of the part point brought under the tool (`(yhpos,zhpos) = R·(sin φ,
     rot_pending = false
     if zpos < 0 then
       flip_yz = true
-      fourth_axis = face_angle - 180
+      fourth_axis = 180 - face_angle
     else
       flip_yz = false
-      fourth_axis = face_angle
+      fourth_axis = 0 - face_angle
     endif
     while fourth_axis < 0
       fourth_axis = fourth_axis + 360
@@ -183,7 +183,7 @@ A = angle of the part point brought under the tool (`(yhpos,zhpos) = R·(sin φ,
 ```
 `@arc` must call `@calc_clean_4axis` and output `y_calc/z_calc` too (shared `change()` tracking with `@line`), reverse G2/G3 in XY/ZX when `flip_yz` (YZ: both axes flip = rotation, direction kept), and negate J for thread arcs. `@compensation`: swap G41/G42 when `flip_yz`.
 
-Results: rotor (−Z side) `G0 A12` → `G0 X-6 Z90` → `G1 Z48.493` → `G1 X25`, A 348, 336 … 0 (first face rot_x=168 → A348); hex (+Z side) `G0 A0` → `X25.924 Y1.2 Z50` → helix down to Z≈9.9, A 0, 300, 240 … 60 (A = first_axis_angle).
+Results: rotor (−Z side) `G0 A12` → `G0 X-6 Z90` → `G1 Z48.493` → `G1 X25`, A 12, 24 … 348, 0 (first face rot_x=168 → A12); hex (+Z side) `G0 A0` → `X25.924 Y1.2 Z50` → helix down to Z≈9.9, A 0, 60 … 300 (A = −first_axis_angle).
 
 **Do NOT** output `yhpos/zhpos` here — they are part coordinates at A=0, so Y appears and the plunge becomes a tilted Y+Z line.
 
@@ -206,11 +206,11 @@ Verified on a rotor job where T2 starts at the same Y0 that T1 ended on: `G0 X10
 #### A direction is decided by the post, not by the VMID (DMC635, Nov 2026)
 
 - **Every angle SolidCAM passes is geometric.** Test: A axis vector flipped in a VMID copy (`VecX` 1 → −1), same job regenerated with a dump: `apos`, `rotate_angle_x` and all `hpos` identical; only the *form* of `first_axis_angle` changed (0, 300, 240 … → 0, −60, −120 …, same angles mod 360). So `apos` is the wrap angle, not a "machine solution", and the VMID vector only affects SolidCAM's own machine simulation. Don't try to fix G-code direction in the VMID.
-- **Rotation transform dialog vs A.** Position "+60" in the operation's Rotation list = feature rotated +60° right-hand about X on the part → `rotate_angle_x = −60`, `first_axis_angle = 300` → with the current sign the post outputs A300. If the real table turns the other way the post must output A60 (flip the sign for indexing and wrapping together; wrapping then decreases, and this machine accepts no negative angles and the user rejected PRESETON, so the start angle has to be raised).
-- **Deciding test (machine only):** MDI `G0 A0`, mark the top of the chuck, `G0 A90`. Mark moved toward Y− → current sign right; toward Y+ → flip. **DMC635 result (2026-11-17): toward Y− (operator) — current sign kept.**
-- **Face order comes from the CAM job** (order of the angles in the Rotation list, or operation order), the post only normalizes to 0…360. Since dialog angle +θ gives A = 360−θ on this machine, a list 0, 60 … 300 is walked as A0, 300, 240 … — one long move per pass (`A0 → A300`, or `A0 → A348` before the first cut). To get A0, 60, 120 … keep the **same angles** but list them in descending order (0, 300, 240 … 60). Don't negate them.
+- **Rotation transform dialog vs A.** Position "+60" in the operation's Rotation list → `rotate_angle_x = −60`, `first_axis_angle = 300`, feature at part angle −60. DMC635 machines it at A60 (A = −part angle), so list position and A coincide. A post that output A300 here (A = +part angle) would machine the mirrored face. Indexing and wrapping flip together; wrapping then decreases, and since the machine accepts no negative angles (PRESETON rejected) the wrap start is raised by `wrap_reserve`.
+- **Deciding test (machine only):** command `G0 A<n>` and check which face comes up, compared with the Rotation-list position / SolidCAM simulation. A verbal "which way the mark moved" report was misread once — check a concrete face. **DMC635 (2026-11-17): `G0 A60` → face of list position 60.** SolidCAM's own simulation showed A300 for that face, i.e. its VMID turns the table the other way than the machine; that affects only the simulation.
+- **Face order comes from the CAM job** (order of the angles in the Rotation list, or operation order), the post only normalizes to 0…360. With A = −part angle an ascending list 0, 60 … 300 gives A0, 60 … 300 in short positive steps; negated or descending lists give one long move per pass. Don't negate list angles to change the direction — on an asymmetric part that moves the operation to the mirrored face.
 - **Changing the sign of the dialog angles is not a fix for direction**: on a symmetric part it only reorders faces; on an asymmetric part the operation lands on the mirrored face.
-- **Wrapping after an indexed op:** the first `dapos` is relative to SolidCAM's previous `apos` (stale during indexed ops), not to where the table is. Start the job from absolute `apos` (equivalent nearest to the current angle), then accumulate `dapos`.
+- **Wrapping after an indexed op:** the first `dapos` is relative to SolidCAM's previous `apos` (stale during indexed ops), not to where the table is. Start the job from absolute −`apos` normalized to 0…360 plus `wrap_reserve`, then accumulate −`dapos`.
 
 #### M50 — 4th axis brake release (DMC635)
 
@@ -461,7 +461,7 @@ Remove after diagnosis. Don't guess variable semantics from names — dump them.
 
 ### Verify rotary direction against VMID kinematics
 
-The dump shows consistency, not truth: in a wrapping op `apos` equals the part angle φ of the point given by `(yhpos,zhpos)`, so indexing must use the same sign (A = φ) to agree with wrapping. But `apos` is geometric too (it did not change when the VMID axis vector was flipped), so the absolute direction can only be confirmed on the machine. A third-party kinematic model can be wrong: CNC-Trainer's `Matrix4x4.inverse()` returned a non-inverted rotation and showed the table turning the mirrored way, which produced wrong formulas that symmetric test parts did not expose. Cross-check two sources and the real machine.
+The dump shows consistency, not truth: in a wrapping op `apos` equals the part angle φ from `(yhpos,zhpos)` — it is NOT the machine angle (DMC635: A = −φ), and it is geometric (unchanged when the VMID axis vector was flipped). Only the machine settles the sign. Here the formulas changed three times: the first (A = −angle, derived with CNC-Trainer, whose `Matrix4x4.inverse()` did not invert rotations) happened to be right; replacing it by A = +angle because "apos is the machine angle" was wrong; SolidCAM's own simulation showed the wrong number (A300) too. A face check on the machine settled it.
 
 ### Compare Input vs Output
 
@@ -487,7 +487,7 @@ The dump shows consistency, not truth: in a wrapping op `apos` equals the part a
 - [ ] Indexed A accumulating across tools (A372, A720…) instead of absolute 0…360
 - [ ] Indexing and wrapping using opposite A sign conventions (compare `apos` vs `hpos` angle in a dump; test a part with both op types)
 - [ ] A direction "fixed" in the VMID or by flipping angle signs in the CAM Rotation list instead of in the post / on the machine
-- [ ] A sign never confirmed on the machine (MDI A0 → A90 mark test; DMC635: done, top → Y−)
+- [ ] A sign never confirmed on the machine (`G0 A<n>` → which face comes up; DMC635: A60 → Rotation-list position 60)
 - [ ] Brake release (M50) missing before A, or repeated inside one continuous wrapping job
 - [ ] First wrapping move after an indexed op: `dapos` is relative to SolidCAM's previous `apos`, start from absolute `apos` instead
 - [ ] No safe Z retract before A rotation
