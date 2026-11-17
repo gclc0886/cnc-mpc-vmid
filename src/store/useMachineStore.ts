@@ -2,11 +2,13 @@ import { create } from 'zustand'
 import { KinematicChain } from '../engine/KinematicChain'
 import type { KinematicConfig, AxisDef, LimitViolation } from '../engine/KinematicChain'
 import { parseProgram } from '../engine/GCodeParser'
-import type { SimPoint, GCodeBlock, Diagnostic, AxisLetter, Dialect, AxisOffsets, ToolEntry } from '../engine/GCodeParser'
+import type { SimPoint, GCodeBlock, Diagnostic, AxisLetter, Dialect, AxisOffsets, ToolEntry, ProgramMove } from '../engine/GCodeParser'
 import { buildAxisMapping, mapPointToAxes } from '../engine/AxisMapping'
 import type { AxisMapping } from '../engine/AxisMapping'
 import { computePathKinematics, computeAutoWorkOffset, compareTraces } from '../engine/PathKinematics'
 import { applyKinematics } from '../engine/Kinematics'
+import { computeCncCoordinates } from '../engine/CncCoordinates'
+import type { CncCoordinates } from '../engine/CncCoordinates'
 import type { PathKinematics } from '../engine/PathKinematics'
 import { PRESETS } from '../presets/machinePresets'
 
@@ -31,6 +33,15 @@ export const WORK_OFFSET_NAMES = ['G54', 'G55', 'G56', 'G57'] as const
 export const INITIAL_WORK_OFFSET = 'G54'
 
 const ZERO_OFFSET: AxisOffsets = { x: 0, y: 0, z: 0, a: 0, b: 0, c: 0 }
+
+/** MCS / WCS (as the control shows them), tool tip on the part and in machine space, for the current state. */
+export function cncCoordinatesOf(s: Pick<MachineStore, 'chain' | 'axisMapping' | 'toolPath' | 'programMoves' | 'currentStep' | 'workOffsets'>): CncCoordinates | null {
+  if (!s.chain) return null
+  return computeCncCoordinates({
+    chain: s.chain, axisMapping: s.axisMapping, toolPath: s.toolPath, programMoves: s.programMoves,
+    currentStep: s.currentStep, defaultOffset: s.workOffsets[INITIAL_WORK_OFFSET] ?? ZERO_OFFSET,
+  })
+}
 const TOOLS_KEY = 'cnc-trainer.tools'
 
 function loadTools(): Record<string, ToolEntry> {
@@ -55,6 +66,8 @@ interface MachineStore {
   gcode: string
   parsedBlocks: GCodeBlock[]
   toolPath: SimPoint[]
+  /** Programmed moves of the last parse (frame / work offset / tool per move, for the WCS display). */
+  programMoves: ProgramMove[]
   /**
    * All messages for the current program on the current machine: interpreter diagnostics,
    * programmed axes the sub-machine can't drive, and axis limit violations along the path.
@@ -190,6 +203,7 @@ export const useMachineStore = create<MachineStore>((set, get) => ({
   gcode: DEFAULT_GCODE,
   parsedBlocks: [],
   toolPath: [],
+  programMoves: [],
   diagnostics: [],
   parserDiagnostics: [],
   usedAxes: {},
@@ -254,7 +268,7 @@ export const useMachineStore = create<MachineStore>((set, get) => ({
       ...(preserveState
         ? {}
         : {
-            toolPath: [], parsedBlocks: [], diagnostics: [], parserDiagnostics: [], usedAxes: {}, pathKin: null,
+            toolPath: [], programMoves: [], parsedBlocks: [], diagnostics: [], parserDiagnostics: [], usedAxes: {}, pathKin: null,
             programDuration: 0, currentStep: 0, isPlaying: false, selectedNode: null, stepViolations: [],
           }),
       version: get().version + 1,
@@ -304,7 +318,7 @@ export const useMachineStore = create<MachineStore>((set, get) => ({
     const parserDiagnostics = [...res.diagnostics, ...kinDiags].sort((a, b) => (a.line || Infinity) - (b.line || Infinity))
     const duration = res.points.length > 0 ? res.points[res.points.length - 1].t : 0
     set({
-      parsedBlocks: res.blocks, toolPath: res.points, parserDiagnostics, usedAxes: res.usedAxes,
+      parsedBlocks: res.blocks, toolPath: res.points, programMoves: res.moves, parserDiagnostics, usedAxes: res.usedAxes,
       programDuration: duration, gcodeDialect: res.dialect, toolsUsed: res.toolsUsed,
       workOffsetsUsed: res.workOffsetsUsed, currentStep: 0, isPlaying: false, stepViolations: [],
     })
@@ -330,7 +344,7 @@ export const useMachineStore = create<MachineStore>((set, get) => ({
 
   setCurrentStep: (step) => set({ currentStep: step }),
   setIsPlaying: (playing) => set({ isPlaying: playing }),
-  setToolPath: (points) => { set({ toolPath: points }); analyzePath(get, set) },
+  setToolPath: (points) => { set({ toolPath: points, programMoves: [] }); analyzePath(get, set) },
   setPlaybackSpeed: (speed) => set({ playbackSpeed: speed }),
   setTraceFrame: (frame) => set({ traceFrame: frame }),
   requestCameraView: (view) => set({ cameraRequest: { view, nonce: (get().cameraRequest?.nonce ?? 0) + 1 } }),

@@ -1,7 +1,8 @@
 import type {
   BridgeCommand, BridgeResponse, BridgeMethod, BridgeParams, BridgeResult, StepInfo, SetupInfo, CombinationsInfo,
+  ToolPositionInfo,
 } from './bridge-types'
-import { useMachineStore, INITIAL_WORK_OFFSET, PLAYBACK_SPEEDS, CAMERA_VIEWS, SIDE_TABS } from '../store/useMachineStore'
+import { useMachineStore, INITIAL_WORK_OFFSET, PLAYBACK_SPEEDS, CAMERA_VIEWS, SIDE_TABS, cncCoordinatesOf } from '../store/useMachineStore'
 import type { CameraView, SideTab } from '../store/useMachineStore'
 import { parseVMID, exportVMID } from '../engine/VMIDLoader'
 import { checkAxisLimit } from '../engine/KinematicChain'
@@ -112,14 +113,11 @@ function formatMatrixRows(m: number[]): string[] {
   return rows
 }
 
-function toolPosition() {
-  const chain = requireChain()
-  const mcs = chain.getToolTipPosition()
-  const wcs = chain.getRelativeMatrix().getTranslation()
-  return {
-    mcs: { x: mcs[0], y: mcs[1], z: mcs[2] },
-    wcs: { x: wcs[0], y: wcs[1], z: wcs[2] },
-  }
+function toolPosition(): ToolPositionInfo {
+  requireChain()
+  const c = cncCoordinatesOf(store())!
+  const v3 = ([x, y, z]: [number, number, number]) => ({ x, y, z })
+  return { mcs: c.mcs, wcs: c.wcs, part: v3(c.part), tipWorld: v3(c.tipWorld) }
 }
 
 /** Everything about one playback step, computed without moving the machine. */

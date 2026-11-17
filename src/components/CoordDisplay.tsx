@@ -1,5 +1,6 @@
-import { useMachineStore } from '../store/useMachineStore'
+import { useMachineStore, cncCoordinatesOf } from '../store/useMachineStore'
 import { useLiveVersion } from '../hooks/useLiveVersion'
+import { formatLetters } from '../engine/CncCoordinates'
 
 type StoreState = ReturnType<typeof useMachineStore.getState>
 
@@ -21,42 +22,35 @@ function rotaryRates(s: StoreState): { name: string; rate: number }[] {
 }
 
 /**
- * Overlay with MCS/WCS tool tip, rotary angles, feed and limit warnings.
- * Re-renders at most ~10 Hz during playback (useLiveVersion).
+ * Overlay with MCS / WCS as the control shows them, the tool tip on the part,
+ * feed and limit warnings. Re-renders at most ~10 Hz during playback (useLiveVersion).
  */
 export function CoordDisplay() {
   useLiveVersion()
   const s = useMachineStore.getState()
-  const { chain, config, toolPath, currentStep, stepViolations } = s
-  if (!chain) return null
+  const { chain, toolPath, currentStep, stepViolations } = s
+  const cnc = cncCoordinatesOf(s)
+  if (!chain || !cnc) return null
 
-  const toolTip = chain.getToolTipPosition()
-  // TCP in the workpiece (table leaf) frame: Inv(Table) × Tool. Work offset not applied yet.
-  const tcpWork = chain.getRelativeMatrix().getTranslation()
   const categoryBadge = chain.machineCategory.replace(/_/g, ' ').toUpperCase()
   const pt = toolPath.length > 0 ? toolPath[currentStep] : undefined
+  const [px, py, pz] = cnc.part
 
   return (
     <div className="coord-display">
       <div className="category-badge">{categoryBadge}</div>
-      <div className="mcs">
-        MCS: X={toolTip[0].toFixed(3)} Y={toolTip[1].toFixed(3)} Z={toolTip[2].toFixed(3)}
+      <div className="mcs" title="Machine axis positions (as the control's MCS)">
+        MCS: {formatLetters(cnc.mcs)}
       </div>
-      <div className="wcs" title="Tool tip in the workpiece (table) frame: Inv(Table) × Tool. Work offset (G54) not applied.">
-        WCS: X={tcpWork[0].toFixed(3)} Y={tcpWork[1].toFixed(3)} Z={tcpWork[2].toFixed(3)}
+      <div className="wcs" title="Workpiece coordinates as the control shows them: programmed point (frame, work offset, tool length)">
+        WCS: {formatLetters(cnc.wcs)}
+      </div>
+      <div className="part" title="Tool tip on the part: table frame that turns with the rotary axes, no work offset">
+        Part: X={px.toFixed(3)} Y={py.toFixed(3)} Z={pz.toFixed(3)}
       </div>
       {stepViolations.length > 0 && (
         <div className="limit-warning">
           LIMIT: {stepViolations.map(v => `${v.axis}=${v.value.toFixed(3)} [${v.min}…${v.max}]`).join('  ')}
-        </div>
-      )}
-      {config && config.rotaryAxes.length > 0 && (
-        <div className="rotary-display">
-          {config.rotaryAxes.map(name => (
-            <span key={name} className="rotary-axis">
-              {name}={chain.getAxisValue(name).toFixed(3)}°
-            </span>
-          ))}
         </div>
       )}
       {pt && (

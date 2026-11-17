@@ -7,6 +7,20 @@
  */
 
 type Vec3 = { x: number; y: number; z: number }
+
+/**
+ * Tool position as the control shows it.
+ * mcs / wcs: per programmed letter (X..C) that has a physical axis — machine axis positions
+ * and workpiece coordinates (programmed point: frame, work offset, tool length).
+ * part: tool tip in the part (table leaf) frame, turns with the rotary table, no work offset.
+ * tipWorld: tool tip in machine space.
+ */
+export interface ToolPositionInfo {
+  mcs: Record<string, number>
+  wcs: Record<string, number>
+  part: Vec3
+  tipWorld: Vec3
+}
 type Ok = { success: true }
 type NoParams = Record<string, never>
 
@@ -41,8 +55,8 @@ export interface StepInfo {
   mapping: Record<string, string | null>
   activeCombination: { id: number; name: string } | null
   limitViolations: LimitViolationInfo[]
-  /** Tool tip, only when `step` is the step currently applied to the machine. */
-  tcp: { mcs: Vec3; wcs: Vec3 } | null
+  /** Tool position, only when `step` is the step currently applied to the machine. */
+  tcp: ToolPositionInfo | null
 }
 
 export interface DiagnosticInfo {
@@ -109,7 +123,7 @@ export interface BridgeMethods {
   get_machine_state: { params: NoParams; result: unknown }
   get_axis_positions: { params: NoParams; result: Record<string, number> }
   get_matrices: { params: NoParams; result: string }
-  get_tool_position: { params: NoParams; result: { mcs: Vec3; wcs: Vec3 } | { error: string } }
+  get_tool_position: { params: NoParams; result: ToolPositionInfo | { error: string } }
   get_config: { params: NoParams; result: unknown }
 
   // --- Machine control ---

@@ -143,9 +143,9 @@ The VMID loader (`VMIDLoader.ts`) handles SolidCAM Virtual Machine ID format:
 ### Reading state (non-destructive, call freely)
 | Tool | Returns |
 |------|---------|
-| `get_machine_state` | Name, category, all positions, TCP (MCS/WCS), limit violations, active combination, playback status |
+| `get_machine_state` | Name, category, all positions, tool position (`toolTip`, same shape as `get_tool_position`), limit violations, active combination, playback status |
 | `get_axis_positions` | `{ "X": 50.0, "Y": 30.0, "Z": -10.0, "A": 45.0 }` |
-| `get_tool_position` | TCP in MCS (world) and WCS (table leaf frame = Inv(Table)×Tool, no G54 yet) |
+| `get_tool_position` | As a Sinumerik shows it: `mcs` = machine axis positions per letter X..C, `wcs` = workpiece coordinates per letter (programmed point: frame, work offset, tool length; after jogging — machine values back through them); plus `part` = tool tip in the part (table leaf) frame that turns with the rotary axes, `tipWorld` = tool tip in machine space (`src/engine/CncCoordinates.ts`) |
 | `get_matrices` | All 4x4 transformation matrices (world + relative) |
 | `get_config` | Full KinematicConfig JSON (includes combinations, channels, accessPatterns) |
 | `get_animation_state` | currentStep, totalSteps, isPlaying |
@@ -204,7 +204,7 @@ The VMID loader (`VMIDLoader.ts`) handles SolidCAM Virtual Machine ID format:
 get_machine_state        # overview
 get_axis_positions       # current values
 get_matrices             # transformation matrices
-get_tool_position        # TCP in MCS/WCS
+get_tool_position        # MCS/WCS as the control shows them, tip on the part
 ```
 
 ### Load and test a VMID file

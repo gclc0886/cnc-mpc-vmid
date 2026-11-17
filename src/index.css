@@ -335,8 +335,7 @@ html, body, #root {
 
 .coord-display .mcs { color: #ff8a65; }
 .coord-display .wcs { color: #81c784; }
-.coord-display .rotary-display { color: #ce93d8; margin-top: 2px; }
-.coord-display .rotary-display .rotary-axis { margin-right: 10px; }
+.coord-display .part { color: #ce93d8; }
 .coord-display .angular-rate { color: #ffcc80; margin-top: 2px; font-size: 11px; }
 .coord-display .feed-display { color: #ffcc80; margin-top: 2px; font-size: 11px; }
 .coord-display .limit-warning {

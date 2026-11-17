@@ -200,7 +200,7 @@ const server = new McpServer({ name: 'cnc-trainer', version: '1.1.0' })
 
 // ===== Group A: State Reading =====
 
-server.tool('get_machine_state', 'Get full machine state: name, category, axis positions, tool tip (MCS/WCS), limit violations, playback status', {},
+server.tool('get_machine_state', 'Get full machine state: name, category, axis positions, tool position (MCS/WCS as the control shows them, tip on the part, tip in machine space), limit violations, playback status', {},
   async () => json(await sendCommand('get_machine_state', {})))
 
 server.tool('get_axis_positions', 'Get current values of all axes (mm/degrees)', {},
@@ -209,7 +209,7 @@ server.tool('get_axis_positions', 'Get current values of all axes (mm/degrees)',
 server.tool('get_matrices', 'Get all world transformation matrices plus the relative Inv(Table)×Tool matrix (formatted 4x4)', {},
   async () => json(await sendCommand('get_matrices', {})))
 
-server.tool('get_tool_position', 'Get tool tip position: MCS (world) and WCS (in the table/workpiece leaf frame, no work offset)', {},
+server.tool('get_tool_position', 'Get tool position as a Sinumerik shows it: mcs = machine axis positions per letter X..C, wcs = workpiece coordinates per letter (programmed point: frame, work offset, tool length); plus part = tool tip in the part (table) frame that turns with the rotary axes, tipWorld = tool tip in machine space', {},
   async () => json(await sendCommand('get_tool_position', {})))
 
 server.tool('get_config', 'Get full KinematicConfig JSON (devices, axes, combinations, channels, access patterns)', {},
