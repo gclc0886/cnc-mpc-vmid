@@ -207,10 +207,18 @@ Verified on a rotor job where T2 starts at the same Y0 that T1 ended on: `G0 X10
 
 - **Every angle SolidCAM passes is geometric.** Test: A axis vector flipped in a VMID copy (`VecX` 1 → −1), same job regenerated with a dump: `apos`, `rotate_angle_x` and all `hpos` identical; only the *form* of `first_axis_angle` changed (0, 300, 240 … → 0, −60, −120 …, same angles mod 360). So `apos` is the wrap angle, not a "machine solution", and the VMID vector only affects SolidCAM's own machine simulation. Don't try to fix G-code direction in the VMID.
 - **Rotation transform dialog vs A.** Position "+60" in the operation's Rotation list → `rotate_angle_x = −60`, `first_axis_angle = 300`, feature at part angle −60. DMC635 machines it at A60 (A = −part angle), so list position and A coincide. A post that output A300 here (A = +part angle) would machine the mirrored face. Indexing and wrapping flip together; wrapping then decreases, and since the machine accepts no negative angles (PRESETON rejected) the wrap start is raised by `wrap_reserve`.
-- **Deciding test (machine only):** command `G0 A<n>` and check which face comes up, compared with the Rotation-list position / SolidCAM simulation. A verbal "which way the mark moved" report was misread once — check a concrete face. **DMC635 (2026-11-17): `G0 A60` → face of list position 60.** SolidCAM's own simulation showed A300 for that face, i.e. its VMID turns the table the other way than the machine; that affects only the simulation.
+- **Deciding test (machine only):** command `G0 A<n>` and check which face comes up, compared with the Rotation-list position / SolidCAM simulation. A verbal "which way the mark moved" report was misread once — check a concrete face. **DMC635 (2026-11-17): `G0 A60` → face of list position 60.** SolidCAM's own simulation showed A300 for that face, i.e. its VMID turned the table the other way than the machine. Fixed in the VMID (`VecX="-1"`); the post had to stop using VMID-dependent angle variables first (see below).
 - **Face order comes from the CAM job** (order of the angles in the Rotation list, or operation order), the post only normalizes to 0…360. With A = −part angle an ascending list 0, 60 … 300 gives A0, 60 … 300 in short positive steps; negated or descending lists give one long move per pass. Don't negate list angles to change the direction — on an asymmetric part that moves the operation to the mirrored face.
 - **Changing the sign of the dialog angles is not a fix for direction**: on a symmetric part it only reorders faces; on an asymmetric part the operation lands on the mirrored face.
 - **Wrapping after an indexed op:** the first `dapos` is relative to SolidCAM's previous `apos` (stale during indexed ops), not to where the table is. Start the job from absolute −`apos` normalized to 0…360 plus `wrap_reserve`, then accumulate −`dapos`.
+
+#### SolidCAM angle variables that depend on the VMID axis vector (DMC635, 2026-11-17)
+
+Flipping the A vector in the VMID (`VecX` 1 → −1, needed so SolidCAM's simulation and CNC-Trainer turn the table like the real machine) changed the **sign** of some variables and not others (checked with dumps against `hpos`):
+- `first_axis_angle` — sign follows the VMID (face at −60: 300 with VecX=1, 60 with VecX=−1). **Don't use it.**
+- `rotate_angle_x` — always equal to the face position on the part (24 faces checked, both CS sides). Use it, read on the first move of the face.
+- `apos`, `dapos` (wrapping) — sign follows the VMID. Part coordinates (`yhpos`, `zhpos`) don't. Detect the sign per job without trig: the point is at `zpos·(sin(s·apos), cos(s·apos))`, so `s = sign(yhpos) · sign(zpos) · sign(sin apos)` (sign(sin) from apos mod 360 < 180); undecidable while `yhpos ≈ 0` (apos at 0/180, where ±apos is the same angle). Then A = −(s·apos + 180·flip) + reserve, accumulate −s·dapos.
+- With these the post's output is identical for both VMIDs (rotor, hex and wrapped-groove references byte-identical).
 
 #### M50 — 4th axis brake release (DMC635)
 
@@ -477,6 +485,7 @@ The dump shows consistency, not truth: in a wrapping op `apos` equals the part a
 
 ### Indexing (3+2)
 - [ ] Using `yhpos/zhpos` instead of `ypos/zpos`
+- [ ] Face angle taken from `first_axis_angle`, or wrap angle from raw `apos`/`dapos` — their sign follows the VMID axis vector (use `rotate_angle_x`; detect the wrap sign from `yhpos`)
 - [ ] Wrapping Z negative → wrap CS flipped: Z = −zpos, A = −(apos+180) (decide on the first move of the job)
 - [ ] Working Z negative on all faces → tool on the face CS −Z side; detect the side per face from `zpos` at the clearance move (never hardcode the flip — another job can be +Z)
 - [ ] Flipped face CS but G41/G42 and G2/G3 not swapped
