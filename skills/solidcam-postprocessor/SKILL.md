@@ -139,7 +139,7 @@ endp
 
 Machine A = −φ, where φ is the part angle of the point to bring under the tool (`(yhpos,zhpos) = R·(sin φ, cos φ)`); the DMC635 table turns like an ISO table (A' = left-hand about +X). Wrapping uses the same sign: A = −apos (`apos` is the part angle, e.g. `apos=202.051` ↔ `hpos=(-13.139,-32.437)`). **Confirmed on the machine (2026-11-17):** `G0 A60` brings up the face of Rotation-list position 60. See "A direction is decided by the post" below for why only the machine can tell.
 
-**A range (non-modulo axis, DMC635):** indexing outputs the absolute face angle normalized to 0…360, no accumulation (so the table may run back almost a full turn, e.g. `A348 → A0`); wrapping outputs A = −apos (accumulating −dapos), so A decreases: the job starts `wrap_reserve` (720°) higher (same orientation), and a value below 0 is written to the program as an error instead of jumping +360 in the middle of a cut. Limit 3600. The axis counter lives in the control: a post can't "reset" it without motion except with `PRESETON` (rejected by the user).
+**A range (non-modulo axis, DMC635):** indexing outputs the absolute face angle normalized to 0…360, no accumulation (so the table may run back almost a full turn, e.g. `A348 → A0`); wrapping outputs A = −apos (accumulating −dapos), so A decreases. The wrap CoordSys can be flipped too (tool on its −Z side, `zpos < 0` on the first move — seen on a tube pocket job, all Z negative): then Z = −zpos and A = −(apos + 180), because the point lies on the part at `apos + 180`; detect it on the first move of the job like indexed faces. Otherwise: the job starts `wrap_reserve` (720°) higher (same orientation), and a value below 0 is written to the program as an error instead of jumping +360 in the middle of a cut. Limit 3600. The axis counter lives in the control: a post can't "reset" it without motion except with `PRESETON` (rejected by the user).
 
 **Fix pattern (retract + A deferred to the first move of the face):**
 ```gppl
@@ -477,6 +477,7 @@ The dump shows consistency, not truth: in a wrapping op `apos` equals the part a
 
 ### Indexing (3+2)
 - [ ] Using `yhpos/zhpos` instead of `ypos/zpos`
+- [ ] Wrapping Z negative → wrap CS flipped: Z = −zpos, A = −(apos+180) (decide on the first move of the job)
 - [ ] Working Z negative on all faces → tool on the face CS −Z side; detect the side per face from `zpos` at the clearance move (never hardcode the flip — another job can be +Z)
 - [ ] Flipped face CS but G41/G42 and G2/G3 not swapped
 - [ ] `@arc`/`@drill_point` output raw `ypos/zpos` while `@line` outputs `y_calc/z_calc` (different sign and broken `change()` tracking)
