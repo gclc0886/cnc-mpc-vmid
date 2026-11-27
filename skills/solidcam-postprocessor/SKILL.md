@@ -237,6 +237,27 @@ endp
 ; a_free = false in @start_of_job, @change_tool and after an indexed rotation
 ```
 
+#### Spindle speed between operations of one tool (`@m_feed_spin`)
+
+SolidCAM calls `@m_feed_spin` when S (or F) changes between jobs that use the same tool; an empty or commented-out procedure means the new S never reaches the program (DMC635 3x and 4x, fixed 2026-11-27). `change(spin)` is **not reset by output** — it stays true after `@start_tool` printed S and on every later job, so testing it repeats `S… M3` after each tool change and at each job start. Compare with what was last written instead:
+```gppl
+@m_feed_spin
+  if tool_direction eq CW then
+    mcode = 3
+  else
+    mcode = 4
+  endif
+  if spin * 10 + mcode ne spin_out     ; spin_out = -1 in @init_post,
+    {nb,'S'spin:integer_def_f, ' M'mcode}   ; also set in @start_tool
+    spin_out = spin * 10 + mcode
+  endif
+endp
+```
+
+#### `drill_upper_z` includes the safety distance
+
+SolidCAM gives `drill_upper_z` = Upper level + Safety distance (DMC635 3x, Flat: upper 3, safety 2 → 5). Sinumerik RFP (reference plane = top of the hole) is therefore `drill_upper_z − safety`. A post that leaves RFP empty (= 0) and puts the value into DPR is doubly wrong: 840D takes the depth from DPR when both DP and DPR are given (old DMC635_SIN: `CYCLE81 (50,,2,-1.502,3)` drilled to Z−3 instead of −1.502, feeding from Z2 inside the part). The 4-axis post uses `RFP = drill_upper_z` — 2 mm too high if the same holds there (not yet confirmed).
+
 #### Drilling in indexing (Sinumerik MCALL cycles)
 
 Which path SolidCAM takes depends on the VMID `<DrillCycle ... UseCycle>`: `UseCycle="0"` (G81 on DMC635) → plain G0/G1 through `@rapid_move`/`@line` (already mapped); `UseCycle="1"` (G82/83/84/86) → `@drill` + `@drill_point`.
@@ -499,6 +520,8 @@ The dump shows consistency, not truth: in a wrapping op `apos` equals the part a
 - [ ] A direction "fixed" in the VMID or by flipping angle signs in the CAM Rotation list instead of in the post / on the machine
 - [ ] A sign never confirmed on the machine with an asymmetric feature (DMC635: `a_sign = +1`, confirmed on the tube 4x-1 on 2026-11-18)
 - [ ] First A of a program is 0…360 while the previous program may have ended high (A1020…): one long unwind at the start (DMC635: accepted)
+- [ ] New S not output between jobs of one tool (`@m_feed_spin` empty), or `S` repeated after every tool change (`change(spin)` used)
+- [ ] RFP empty / wrong in Sinumerik cycles, or DP and DPR both given (DPR wins on 840D)
 - [ ] Brake release (M50) missing before A, or repeated inside one continuous wrapping job
 - [ ] First wrapping move after an indexed op: `dapos` is relative to SolidCAM's previous `apos`, start from absolute `apos` instead
 - [ ] No safe Z retract before A rotation
