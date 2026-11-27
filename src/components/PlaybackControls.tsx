@@ -1,4 +1,3 @@
-import { useEffect } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useMachineStore, PLAYBACK_SPEEDS } from '../store/useMachineStore'
 import { stepAtTime, stepOfAdjacentBlock } from '../engine/PathKinematics'
@@ -13,39 +12,6 @@ function formatTime(seconds: number): string {
 }
 
 const store = () => useMachineStore.getState()
-
-/**
- * Real-time playback loop: advances program time by frame time × speed, independent
- * of FPS, and applies the sample at that time. Runs only while isPlaying.
- */
-function usePlaybackLoop(isPlaying: boolean) {
-  useEffect(() => {
-    if (!isPlaying) return
-    let raf = 0
-    let lastNow = performance.now()
-    const s0 = store()
-    let time = s0.toolPath[s0.currentStep]?.t ?? 0
-
-    const frame = (now: number) => {
-      const s = store()
-      if (!s.isPlaying || s.toolPath.length === 0) return
-      const dt = Math.min((now - lastNow) / 1000, 0.25) // clamp after tab switches
-      lastNow = now
-      time += dt * s.playbackSpeed
-      const last = s.toolPath.length - 1
-      if (time >= s.toolPath[last].t) {
-        s.applyStep(last)
-        s.setIsPlaying(false)
-        return
-      }
-      const step = stepAtTime(s.toolPath, time)
-      if (step !== s.currentStep) s.applyStep(step)
-      raf = requestAnimationFrame(frame)
-    }
-    raf = requestAnimationFrame(frame)
-    return () => cancelAnimationFrame(raf)
-  }, [isPlaying])
-}
 
 function DiagnosticsList() {
   const { diagnostics, gcodeDialect, programDuration, hasPath, jumpToLine } = useMachineStore(useShallow(s => ({
@@ -130,8 +96,6 @@ export function PlaybackControls() {
     parseGcode: s.parseGcode, setActiveCombination: s.setActiveCombination, setTraceFrame: s.setTraceFrame,
   })))
 
-  usePlaybackLoop(isPlaying)
-
   const play = () => {
     const { toolPath, currentStep } = store()
     if (toolPath.length === 0) return
@@ -175,6 +139,8 @@ export function PlaybackControls() {
           </select>
         </div>
       )}
+
+      {!config && <p className="setup-hint">Select a machine preset or open a VMID to see the G-code in 3D.</p>}
 
       {hasPath && (
         <>

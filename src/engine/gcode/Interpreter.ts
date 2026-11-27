@@ -40,7 +40,18 @@ export interface InterpretOptions {
   ignoreKinematics?: boolean
 }
 
+/** An executed tool-change block, including changes with no motion of their own. */
+export interface ToolChange {
+  blockIndex: number
+  line: number
+  command: 'T' | 'M6'
+  from: string | null
+  to: string | null
+  startZ: number
+}
+
 export interface InterpretResult {
+  toolChanges: ToolChange[]
   blocks: LexedBlock[]
   moves: ProgramMove[]
   diagnostics: Diagnostic[]
@@ -134,6 +145,7 @@ export function interpret(text: string, opts: InterpretOptions = {}): InterpretR
   const blocks = lexProgram(text, dialect)
   const diag = new DiagnosticSink()
   const moves: ProgramMove[] = []
+  const toolChanges: ToolChange[] = []
   const usedAxes: Partial<Record<AxisLetter, number>> = {}
 
   // ---- Modal state ----
@@ -382,6 +394,8 @@ export function interpret(text: string, opts: InterpretOptions = {}): InterpretR
         return undefined
       }
     })
+    const previousTool: string | null = activeTool
+    let changeOnM6 = false
     const selectTool = (key: string) => {
       selectedTool = key
       noteUsed(toolsUsed, key)
@@ -493,7 +507,10 @@ export function interpret(text: string, opts: InterpretOptions = {}): InterpretR
             tool = { ...tool, D: v }
           } else if (L === 'M') {
             if (v === 2 || v === 30) ended = true
-            else if (v === 6) activeTool = selectedTool
+            else if (v === 6) {
+              activeTool = selectedTool
+              changeOnM6 = true
+            }
             else if (v === 17 && dialect === 'sinumerik') { /* end of subprogram */ }
           } else if (L === 'H' && dialect === 'fanuc') {
             fanucH = String(v)
@@ -518,6 +535,11 @@ export function interpret(text: string, opts: InterpretOptions = {}): InterpretR
           }
         }
       }
+    }
+
+    if (changeOnM6 || activeTool !== previousTool) {
+      toolChanges.push({ blockIndex: bi, line, command: changeOnM6 ? 'M6' : 'T',
+        from: previousTool, to: activeTool, startZ: pos.z })
     }
 
     // ---- MCALL alone: end of the modal cycle ----
@@ -752,7 +774,7 @@ export function interpret(text: string, opts: InterpretOptions = {}): InterpretR
     }
   }
 
-  return { blocks, moves, diagnostics: diag.finish(), usedAxes, ended, dialect, toolsUsed, workOffsetsUsed }
+  return { blocks, moves, toolChanges, diagnostics: diag.finish(), usedAxes, ended, dialect, toolsUsed, workOffsetsUsed }
 }
 
 /** Tool axis per working plane (drilling cycles, tool length). */

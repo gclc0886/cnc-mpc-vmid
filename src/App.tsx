@@ -5,7 +5,9 @@ import { AxisControls } from './components/AxisControls'
 import { GCodeEditor } from './components/GCodeEditor'
 import { ConfiguratorPanel } from './components/ConfiguratorPanel'
 import { SetupPanel } from './components/SetupPanel'
+import { AxisRangesPanel } from './components/AxisRangesPanel'
 import { LearnPanel } from './components/LearnPanel'
+import { usePlaybackLoop } from './hooks/usePlaybackLoop'
 import { PlaybackControls } from './components/PlaybackControls'
 import { parseVMID, exportVMID } from './engine/VMIDLoader'
 import { useShallow } from 'zustand/react/shallow'
@@ -17,6 +19,8 @@ import type { BridgeStatus } from './api/BridgeClient'
 
 
 function App() {
+  usePlaybackLoop()
+
   // Only slow-changing state here: playback updates go to the panels that show them
   const { chain, machineName, machineInfo, loadPreset, loadConfig, resetAxes, requestCameraView } = useMachineStore(useShallow(s => ({
     chain: s.chain, machineName: s.machineName, machineInfo: s.machineInfo,
@@ -196,6 +200,12 @@ function App() {
             Setup
           </button>
           <button
+            className={`tab-btn ${sideTab === 'ranges' ? 'active' : ''}`}
+            onClick={() => setSideTab('ranges')}
+          >
+            Ranges
+          </button>
+          <button
             className={`tab-btn ${sideTab === 'learn' ? 'active' : ''}`}
             onClick={() => setSideTab('learn')}
           >
@@ -227,6 +237,8 @@ function App() {
         {sideTab === 'setup' && (
           <SetupPanel />
         )}
+
+        {sideTab === 'ranges' && <AxisRangesPanel />}
 
         {sideTab === 'learn' && (
           <LearnPanel />

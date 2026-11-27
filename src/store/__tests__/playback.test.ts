@@ -18,6 +18,30 @@ describe('playback through the store', () => {
     expect(store().chain!.getAllPositions()).toMatchObject({ X: 10 + g54.x, Y: 20 + g54.y, Z: -5 + g54.z })
   })
 
+  it('applies the first displayed sample after Parse and after replacing the program', () => {
+    store().setGcode('G1 X60 Z20 F100')
+    store().parseGcode()
+    store().applyStep(store().toolPath.length - 1)
+    store().setGcode('G1 Z-12 F100')
+    store().parseGcode()
+    const first = store().toolPath[0]
+    expect(store().currentStep).toBe(0)
+    expect(store().chain!.getAllPositions()).toMatchObject({ X: first.mx, Z: first.mz })
+  })
+
+  it('plays the program before machine selection and simulates it when the first machine is loaded', () => {
+    useMachineStore.setState({ config: null, chain: null, axisMapping: null, parsedGcode: null, workOffsets: {} })
+    store().setGcode('G0 Z20\nG1 Z-10 F100')
+    store().parseGcode()
+    const last = store().toolPath.length - 1
+    store().applyStep(last)
+    expect(store().currentStep).toBe(last)
+    store().loadPreset('3x')
+    expect(store().toolPath.length).toBeGreaterThan(0)
+    expect(store().chain!.getAxisValue('Z')).toBe(store().toolPath[0].mz)
+    expect(store().toolPath[0].mz).toBeCloseTo(store().workOffsets.G54.z + store().toolPath[0].z)
+  })
+
   it('auto G54 puts program zero on the workpiece origin', () => {
     expect(store().workOffsets.G54.z).toBeCloseTo(-380, 6) // spindle nose 250 above, table leaf 130 below
     store().setGcode('G54\nG0 X0 Y0 Z0')

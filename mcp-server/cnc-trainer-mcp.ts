@@ -470,8 +470,8 @@ server.tool('compare_without_transformations', 'Run the current program as if TR
 
 // ===== Group J: View =====
 
-server.tool('set_panel', 'Open a side panel tab (controls, setup, learn, configurator); optionally highlight a chain node by axis name (null clears)', {
-  panel: z.enum(['controls', 'setup', 'learn', 'configurator']),
+server.tool('set_panel', 'Open a side panel tab (controls, setup, ranges, learn, configurator); optionally highlight a chain node by axis name (null clears)', {
+  panel: z.enum(['controls', 'setup', 'ranges', 'learn', 'configurator']),
   node: z.string().nullable().optional().describe('Axis name to highlight in 3D, e.g. "A"'),
 }, async ({ panel, node }) => {
   await sendCommand('set_panel', { panel, node })

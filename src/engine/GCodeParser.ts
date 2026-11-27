@@ -3,7 +3,7 @@
  *   text → Lexer → Interpreter (modal state) → ProgramMove[] → Interpolator → SimPoint[]
  */
 import { interpret } from './gcode/Interpreter'
-import type { AxisLetter, InterpretOptions } from './gcode/Interpreter'
+import type { AxisLetter, InterpretOptions, ToolChange } from './gcode/Interpreter'
 import { interpolate } from './gcode/Interpolator'
 import type { InterpolateOptions, SimPoint } from './gcode/Interpolator'
 import type { Diagnostic, Dialect, ProgramMove } from './gcode/types'
@@ -19,7 +19,14 @@ export interface GCodeBlock {
   raw: string
 }
 
+export interface ToolChangeSteps extends ToolChange {
+  beforeStep: number | null
+  afterStep: number | null
+  nextZStep: number | null
+}
+
 export interface ParseResult {
+  toolChanges: ToolChangeSteps[]
   blocks: GCodeBlock[]
   moves: ProgramMove[]
   points: SimPoint[]
@@ -38,6 +45,29 @@ export interface ParseResult {
 
 export type ParseOptions = InterpretOptions & Omit<InterpolateOptions, 'dialect'>
 
+/** Locate endpoints once. The store can then read either program Z or the final
+ * machine Z after kinematics from the very same sample as playback. */
+function locateToolChanges(events: ToolChange[], moves: ProgramMove[], points: SimPoint[]): ToolChangeSteps[] {
+  let step = 0
+  return events.map((event, index) => {
+    while (step < points.length && points[step].blockIndex < event.blockIndex) step++
+    const beforeStep = step > 0 ? step - 1 : null
+    while (step < points.length && points[step].blockIndex === event.blockIndex) step++
+    const afterStep = step > 0 ? step - 1 : null
+
+    const nextChange = events[index + 1]?.blockIndex ?? Infinity
+    let nextZStep: number | null = null
+    for (let i = step; i < points.length && points[i].blockIndex < nextChange; i++) {
+      const p = points[i]
+      if (p.frac === 1 && moves[p.moveIndex].programmed.includes('Z')) {
+        nextZStep = i
+        break
+      }
+    }
+    return { ...event, beforeStep, afterStep, nextZStep }
+  })
+}
+
 export function parseProgram(text: string, options: ParseOptions = {}): ParseResult {
   const r = interpret(text, options)
   const { points, duration, coarsened } = interpolate(r.moves, { ...options, dialect: r.dialect })
@@ -51,6 +81,7 @@ export function parseProgram(text: string, options: ParseOptions = {}): ParseRes
   return {
     blocks: r.blocks.map(b => ({ line: b.line, raw: b.raw })),
     moves: r.moves,
+    toolChanges: locateToolChanges(r.toolChanges, r.moves, points),
     points,
     diagnostics,
     duration,

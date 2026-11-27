@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { KinematicChain } from '../engine/KinematicChain'
 import type { KinematicConfig, AxisDef, LimitViolation } from '../engine/KinematicChain'
 import { parseProgram } from '../engine/GCodeParser'
-import type { SimPoint, GCodeBlock, Diagnostic, AxisLetter, Dialect, AxisOffsets, ToolEntry, ProgramMove } from '../engine/GCodeParser'
+import type { SimPoint, GCodeBlock, Diagnostic, AxisLetter, Dialect, AxisOffsets, ToolEntry, ProgramMove, ToolChangeSteps } from '../engine/GCodeParser'
 import { buildAxisMapping, mapPointToAxes } from '../engine/AxisMapping'
 import type { AxisMapping } from '../engine/AxisMapping'
 import { computePathKinematics, computeAutoWorkOffset, compareTraces } from '../engine/PathKinematics'
@@ -19,8 +19,8 @@ export type TraceFrame = 'work' | 'world'
 export const PLAYBACK_SPEEDS = [1, 5, 20, 100, 500] as const
 
 /** Side panel tabs. */
-export type SideTab = 'controls' | 'setup' | 'learn' | 'configurator'
-export const SIDE_TABS: SideTab[] = ['controls', 'setup', 'learn', 'configurator']
+export type SideTab = 'controls' | 'setup' | 'ranges' | 'learn' | 'configurator'
+export const SIDE_TABS: SideTab[] = ['controls', 'setup', 'ranges', 'learn', 'configurator']
 
 /** Camera presets: direction in CNC coordinates; 'fit' keeps the direction and frames the trace. */
 export type CameraView = 'iso' | 'front' | 'top' | 'right' | 'left' | 'fit'
@@ -64,10 +64,12 @@ interface MachineStore {
 
   // G-code / Animation
   gcode: string
+  parsedGcode: string | null
   parsedBlocks: GCodeBlock[]
   toolPath: SimPoint[]
   /** Programmed moves of the last parse (frame / work offset / tool per move, for the WCS display). */
   programMoves: ProgramMove[]
+  toolChanges: ToolChangeSteps[]
   /**
    * All messages for the current program on the current machine: interpreter diagnostics,
    * programmed axes the sub-machine can't drive, and axis limit violations along the path.
@@ -201,9 +203,11 @@ export const useMachineStore = create<MachineStore>((set, get) => ({
   version: 0,
 
   gcode: DEFAULT_GCODE,
+  parsedGcode: null,
   parsedBlocks: [],
   toolPath: [],
   programMoves: [],
+  toolChanges: [],
   diagnostics: [],
   parserDiagnostics: [],
   usedAxes: {},
@@ -268,13 +272,14 @@ export const useMachineStore = create<MachineStore>((set, get) => ({
       ...(preserveState
         ? {}
         : {
-            toolPath: [], programMoves: [], parsedBlocks: [], diagnostics: [], parserDiagnostics: [], usedAxes: {}, pathKin: null,
+            parsedGcode: null, toolPath: [], programMoves: [], toolChanges: [], parsedBlocks: [], diagnostics: [], parserDiagnostics: [], usedAxes: {}, pathKin: null,
             programDuration: 0, currentStep: 0, isPlaying: false, selectedNode: null, stepViolations: [],
           }),
       version: get().version + 1,
     })
     // Same program on an edited machine: kinematic solutions, limits and the actual path change
     if (preserveState && get().toolPath.length > 0) get().parseGcode({ keepStep: true })
+    else if (!prev.chain && prev.parsedGcode === prev.gcode) get().parseGcode()
   },
 
   setAxisValue: (name, value) => {
@@ -318,14 +323,14 @@ export const useMachineStore = create<MachineStore>((set, get) => ({
     const parserDiagnostics = [...res.diagnostics, ...kinDiags].sort((a, b) => (a.line || Infinity) - (b.line || Infinity))
     const duration = res.points.length > 0 ? res.points[res.points.length - 1].t : 0
     set({
-      parsedBlocks: res.blocks, toolPath: res.points, programMoves: res.moves, parserDiagnostics, usedAxes: res.usedAxes,
+      parsedGcode: gcode, parsedBlocks: res.blocks, toolPath: res.points, programMoves: res.moves, toolChanges: res.toolChanges, parserDiagnostics, usedAxes: res.usedAxes,
       programDuration: duration, gcodeDialect: res.dialect, toolsUsed: res.toolsUsed,
       workOffsetsUsed: res.workOffsetsUsed, currentStep: 0, isPlaying: false, stepViolations: [],
     })
     analyzePath(get, set)
     set({ hasTransformations: res.moves.some(m => m.kin !== 'none' || m.kind === 'swivel') })
     computeCompare(get, set)
-    if (opts?.keepStep && res.points.length > 0) get().applyStep(Math.min(prevStep, res.points.length - 1))
+    if (res.points.length > 0) get().applyStep(opts?.keepStep ? Math.min(prevStep, res.points.length - 1) : 0)
   },
 
   setWorkOffset: (name, offset) => {
@@ -344,7 +349,7 @@ export const useMachineStore = create<MachineStore>((set, get) => ({
 
   setCurrentStep: (step) => set({ currentStep: step }),
   setIsPlaying: (playing) => set({ isPlaying: playing }),
-  setToolPath: (points) => { set({ toolPath: points, programMoves: [] }); analyzePath(get, set) },
+  setToolPath: (points) => { set({ toolPath: points, programMoves: [], toolChanges: [] }); analyzePath(get, set) },
   setPlaybackSpeed: (speed) => set({ playbackSpeed: speed }),
   setTraceFrame: (frame) => set({ traceFrame: frame }),
   requestCameraView: (view) => set({ cameraRequest: { view, nonce: (get().cameraRequest?.nonce ?? 0) + 1 } }),
@@ -356,7 +361,11 @@ export const useMachineStore = create<MachineStore>((set, get) => ({
 
   applyStep: (step) => {
     const { chain, toolPath, axisMapping, stepViolations } = get()
-    if (!chain || !axisMapping || step < 0 || step >= toolPath.length) return
+    if (step < 0 || step >= toolPath.length) return
+    if (!chain || !axisMapping) {
+      set({ currentStep: step, version: get().version + 1 })
+      return
+    }
     // Mapping is pre-resolved (combination axis IDs → names); one matrix update per step.
     // Simulation never clamps — out-of-limit moves are reported, not hidden.
     const pt = toolPath[step]
