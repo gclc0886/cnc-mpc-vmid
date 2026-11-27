@@ -5,12 +5,15 @@ import { WebSocketServer, WebSocket } from 'ws'
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type {
-  BridgeMethod, BridgeParams, BridgeResult, BridgeControl,
+  BridgeMethod, BridgeParams, BridgeResult, BridgeControl, BridgeHello,
 } from '../src/api/bridge-types.ts'
 
 const BRIDGE_PORT = parseInt(process.env.CNC_BRIDGE_PORT ?? '3100')
 const DEFAULT_TIMEOUT_MS = 10000
 const PORT_RETRY_MS = 5000
+/** How long a command waits for the app to (re)connect after this server took the port. */
+const APP_WAIT_MS = 5000
+const STARTED_AT = new Date().toISOString()
 
 const log = (...args: unknown[]) => console.error('[cnc-mcp]', ...args)
 
@@ -19,9 +22,11 @@ const log = (...args: unknown[]) => console.error('[cnc-mcp]', ...args)
 //
 //  Only one MCP server can own the port. A newer instance (new Claude Code
 //  session) asks the current owner to release it ("takeover"); the owner then
-//  stops serving and its tools report that another session took over.
-//  Without this, a server left behind by a closed session kept the port and
-//  the new session silently had no connection to the app.
+//  stops serving. The app's "Сброс сессии" button sends `release` the same way.
+//  A released server takes the port back on its next tool call (latest command
+//  wins), so a session never needs a restart to get the trainer back.
+//  Without the takeover, a server left behind by a closed session kept the port
+//  and the new session silently had no connection to the app.
 // ═══════════════════════════════════════════════════════════════
 
 type BridgeState = 'starting' | 'listening' | 'port_busy' | 'released'
@@ -64,8 +69,10 @@ function onConnection(ws: WebSocket) {
     let msg: { id?: number; result?: unknown; error?: string } & Partial<BridgeControl>
     try { msg = JSON.parse(data.toString()) } catch { return }
 
-    if (msg.control === 'takeover') {
-      log('Another MCP server instance took over the bridge port — releasing it')
+    if (msg.control === 'takeover' || msg.control === 'release') {
+      log(msg.control === 'takeover'
+        ? 'Another MCP server instance took over the bridge port — releasing it'
+        : 'The app asked to reset the session — releasing the bridge port')
       release()
       return
     }
@@ -82,6 +89,8 @@ function onConnection(ws: WebSocket) {
   // immediately. Treat every connection as the app until it says otherwise.
   appClient = ws
   log('Client connected')
+  const hello: BridgeHello = { control: 'hello', pid: process.pid, cwd: process.cwd(), startedAt: STARTED_AT }
+  ws.send(JSON.stringify(hello))
   ws.on('close', () => {
     if (appClient === ws) {
       appClient = null
@@ -106,12 +115,17 @@ function requestTakeover(): Promise<void> {
   })
 }
 
-async function startBridge() {
-  if (await listen()) return
+/** Listen on the port, asking its current owner to release it if needed. */
+async function acquirePort(): Promise<boolean> {
+  if (await listen()) return true
   log(`Port ${BRIDGE_PORT} is busy — asking the previous instance to release it`)
   await requestTakeover()
   await new Promise(r => setTimeout(r, 300))
-  if (await listen()) return
+  return listen()
+}
+
+async function startBridge() {
+  if (await acquirePort()) return
   state = 'port_busy'
   log(`Port ${BRIDGE_PORT} is still busy (an older server version or another program). Retrying every ${PORT_RETRY_MS / 1000}s.`)
   scheduleRetry()
@@ -139,13 +153,37 @@ function release() {
   appClient = null
 }
 
+let reclaiming: Promise<void> | null = null
+
+/** Before a command: take the port back if it was released, then wait for the app to connect. */
+function ensureBridge(): Promise<void> {
+  if (state === 'listening' && appClient?.readyState === WebSocket.OPEN) return Promise.resolve()
+  reclaiming ??= (async () => {
+    if (state === 'released' || state === 'port_busy') {
+      log('Taking the bridge back for a command')
+      if (await acquirePort()) {
+        if (retryTimer) { clearInterval(retryTimer); retryTimer = null }
+      } else {
+        state = 'port_busy'
+        scheduleRetry()
+        return
+      }
+    }
+    const until = Date.now() + APP_WAIT_MS
+    while (Date.now() < until && !(appClient?.readyState === WebSocket.OPEN)) {
+      await new Promise(r => setTimeout(r, 100))
+    }
+  })().finally(() => { reclaiming = null })
+  return reclaiming
+}
+
 function notConnectedMessage(): string {
   switch (state) {
     case 'port_busy':
       return `Порт ${BRIDGE_PORT} занят другим процессом (вероятно, старый экземпляр cnc-trainer MCP). ` +
         `Найти: netstat -ano | findstr :${BRIDGE_PORT}, завершить: taskkill /PID <pid> /F. Сервер переподключится сам.`
     case 'released':
-      return 'Мост к CNC Trainer перехвачен другой сессией Claude Code. Перезапустите MCP-сервер в этой сессии, чтобы вернуть его.'
+      return 'Мост к CNC Trainer у другой сессии Claude Code и вернуть его не удалось. Повторите команду.'
     default:
       return 'CNC Trainer не подключен. Запустите приложение (npm start или CNC-Trainer.bat) и дождитесь зелёной точки в тулбаре.'
   }
@@ -156,7 +194,7 @@ function sendCommand<M extends BridgeMethod>(
   params: BridgeParams<M>,
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<BridgeResult<M>> {
-  return new Promise((resolve, reject) => {
+  return ensureBridge().then(() => new Promise((resolve, reject) => {
     if (state !== 'listening' || !appClient || appClient.readyState !== WebSocket.OPEN) {
       reject(new Error(notConnectedMessage()))
       return
@@ -167,7 +205,7 @@ function sendCommand<M extends BridgeMethod>(
     }, timeoutMs)
     pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer })
     appClient.send(JSON.stringify({ id, method, params }))
-  })
+  }))
 }
 
 // ═══════════════════════════════════════════════════════════════

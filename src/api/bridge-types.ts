@@ -205,9 +205,20 @@ export interface BridgeResponse {
 }
 
 /**
- * Control message a newer MCP server instance sends to the one holding the port,
- * asking it to release it (the latest Claude Code session takes over the app).
+ * Control messages to the MCP server holding the port:
+ * - `takeover`: another MCP server instance (another Claude Code session) wants the port;
+ * - `release`: the app's "Сброс сессии" button — let the session that sends the next command take it.
+ * A released server takes the port back by itself on its next tool call.
  */
 export interface BridgeControl {
-  control: 'takeover'
+  control: 'takeover' | 'release'
+}
+
+/** Sent by the MCP server to every client right after it connects: who holds the bridge. */
+export interface BridgeHello {
+  control: 'hello'
+  pid: number
+  cwd: string
+  /** ISO time the MCP server process started. */
+  startedAt: string
 }

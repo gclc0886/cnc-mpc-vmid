@@ -1,6 +1,6 @@
 import type {
   BridgeCommand, BridgeResponse, BridgeMethod, BridgeParams, BridgeResult, StepInfo, SetupInfo, CombinationsInfo,
-  ToolPositionInfo,
+  ToolPositionInfo, BridgeControl, BridgeHello,
 } from './bridge-types'
 import { useMachineStore, INITIAL_WORK_OFFSET, PLAYBACK_SPEEDS, CAMERA_VIEWS, SIDE_TABS, cncCoordinatesOf } from '../store/useMachineStore'
 import type { CameraView, SideTab } from '../store/useMachineStore'
@@ -16,23 +16,35 @@ const BRIDGE_PORT = (() => {
   return Number.isInteger(p) && p > 0 && p < 65536 ? p : 3100
 })()
 const RECONNECT_BASE_MS = 1000
-const RECONNECT_MAX_MS = 10000
+// Short cap: after "Сброс сессии" a server appears only when a session sends a command,
+// and that command waits for the app (APP_WAIT_MS in the MCP server).
+const RECONNECT_MAX_MS = 2000
 
 let ws: WebSocket | null = null
 let reconnectDelay = RECONNECT_BASE_MS
 let initialized = false
 
+/** Which Claude Code session (its MCP server) holds the bridge, from the server's hello. */
+export type BridgeOwner = Omit<BridgeHello, 'control'>
+export interface BridgeStatus {
+  connected: boolean
+  owner: BridgeOwner | null
+}
+
 // Connection state callback for UI
-type ConnectionListener = (connected: boolean) => void
+type ConnectionListener = (status: BridgeStatus) => void
 const listeners = new Set<ConnectionListener>()
+let status: BridgeStatus = { connected: false, owner: null }
 
 export function onConnectionChange(fn: ConnectionListener) {
   listeners.add(fn)
+  fn(status)
   return () => { listeners.delete(fn) }
 }
 
-function notifyListeners(connected: boolean) {
-  for (const fn of listeners) fn(connected)
+function notifyListeners(next: Partial<BridgeStatus>) {
+  status = { ...status, ...next }
+  for (const fn of listeners) fn(status)
 }
 
 function connect() {
@@ -46,13 +58,20 @@ function connect() {
   ws.onopen = () => {
     console.log('[bridge] Connected to MCP server')
     reconnectDelay = RECONNECT_BASE_MS
-    notifyListeners(true)
+    notifyListeners({ connected: true })
   }
 
   ws.onmessage = (event) => {
     try {
-      const cmd: BridgeCommand = JSON.parse(event.data as string)
-      void handleCommand(cmd)
+      const msg = JSON.parse(event.data as string) as BridgeCommand | BridgeHello
+      if ('control' in msg) {
+        if (msg.control === 'hello') {
+          const { pid, cwd, startedAt } = msg
+          notifyListeners({ owner: { pid, cwd, startedAt } })
+        }
+        return
+      }
+      void handleCommand(msg)
     } catch (e) {
       console.error('[bridge] Bad message:', e)
     }
@@ -60,7 +79,7 @@ function connect() {
 
   ws.onclose = () => {
     console.log('[bridge] Disconnected')
-    notifyListeners(false)
+    notifyListeners({ connected: false, owner: null })
     scheduleReconnect()
   }
 
@@ -480,6 +499,18 @@ export function initBridge() {
   if (initialized) return
   initialized = true
   connect()
+}
+
+/**
+ * "Сброс сессии": the MCP server holding the bridge lets it go; the Claude Code session
+ * that sends the next command takes it (a server that predates this ignores the request).
+ */
+export function releaseBridgeSession() {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    const msg: BridgeControl = { control: 'release' }
+    ws.send(JSON.stringify(msg))
+  }
+  reconnectDelay = RECONNECT_BASE_MS
 }
 
 export function isBridgeConnected(): boolean {

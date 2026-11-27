@@ -247,7 +247,7 @@ add_device(device={name:"Spindle X", type:"spindle", axes:[{name:"W", type:"line
 ## Troubleshooting
 
 - **"CNC Trainer not connected"**: App not running or WS not connected. Start app first.
-- **Port 3100 in use**: a newer MCP server asks the current owner to release the port ("takeover", latest session wins) and servers exit when Claude Code closes stdio. A server from before this change won't respond — the tool error says so; then `netstat -ano | findstr :3100` → `taskkill /PID <pid> /F` (the new server reconnects by itself every 5 s).
+- **Port 3100 in use / several sessions**: a newer MCP server asks the current owner to release the port ("takeover") and servers exit when Claude Code closes stdio. A server that lost the port takes it back on its next tool call (latest command wins, no restart needed); the app waits for it (reconnect ≤ 2 s, command waits up to 5 s). Toolbar: dot + PID of the session holding the bridge (tooltip: folder, start time), **«Сброс сессии»** sends `release` — the session that sends the next command gets the bridge. A server from before this change won't respond — the tool error says so; then `netstat -ano | findstr :3100` → `taskkill /PID <pid> /F` (the new server reconnects by itself every 5 s).
 - **Second app instance / testing**: `CNC_BRIDGE_PORT=3101 npm start` + MCP server with the same env var.
 
 ## Build & Electron security

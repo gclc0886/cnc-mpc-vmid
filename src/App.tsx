@@ -12,7 +12,8 @@ import { useShallow } from 'zustand/react/shallow'
 import { useMachineStore } from './store/useMachineStore'
 import { CoordDisplay } from './components/CoordDisplay'
 import { PRESET_NAMES } from './presets/machinePresets'
-import { initBridge, onConnectionChange } from './api/BridgeClient'
+import { initBridge, onConnectionChange, releaseBridgeSession } from './api/BridgeClient'
+import type { BridgeStatus } from './api/BridgeClient'
 
 
 function App() {
@@ -25,7 +26,7 @@ function App() {
 
   const sideTab = useMachineStore(s => s.sideTab)
   const setSideTab = useMachineStore(s => s.setSideTab)
-  const [bridgeConnected, setBridgeConnected] = useState(false)
+  const [bridge, setBridge] = useState<BridgeStatus>({ connected: false, owner: null })
   const [sideWidth, setSideWidth] = useState(360)
   const [bottomHeight, setBottomHeight] = useState(200)
   const dragging = useRef<'v' | 'h' | null>(null)
@@ -33,7 +34,7 @@ function App() {
   // Initialize MCP bridge
   useEffect(() => {
     initBridge()
-    return onConnectionChange(setBridgeConnected)
+    return onConnectionChange(setBridge)
   }, [])
 
   // Resize handlers
@@ -149,12 +150,21 @@ function App() {
           {([['iso', 'Iso'], ['front', 'Front'], ['top', 'Top'], ['right', 'Right'], ['fit', 'Fit']] as const).map(([v, label]) => (
             <button key={v} onClick={() => requestCameraView(v)} disabled={!chain} title={`Camera: ${label}`}>{label}</button>
           ))}
-          {bridgeConnected && (
-            <span title="Claude MCP connected" style={{
-              display: 'inline-block', width: 8, height: 8, borderRadius: '50%',
-              background: '#4caf50', marginLeft: 8, boxShadow: '0 0 4px #4caf50',
-            }} />
+          <span className="toolbar-sep">|</span>
+          <span
+            className={`bridge-dot${bridge.connected ? ' on' : ''}`}
+            title={bridge.connected
+              ? `Claude Code подключён${bridge.owner ? `: ${bridge.owner.cwd}, PID ${bridge.owner.pid}, с ${new Date(bridge.owner.startedAt).toLocaleTimeString()}` : ''}`
+              : 'Claude Code не подключён: мост получит сессия, которая первой отправит команду'}
+          />
+          {bridge.connected && bridge.owner && (
+            <span className="bridge-owner">PID {bridge.owner.pid}</span>
           )}
+          <button
+            onClick={releaseBridgeSession}
+            disabled={!bridge.connected}
+            title="Отключить текущую сессию Claude Code. Мост получит сессия, которая первой отправит команду (без перезапуска MCP)"
+          >Сброс сессии</button>
         </div>
 
         <ErrorBoundary>

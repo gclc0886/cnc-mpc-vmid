@@ -356,6 +356,27 @@ html, body, #root {
   margin-bottom: 4px;
 }
 
+.bridge-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #666;
+  margin: 0 4px;
+  vertical-align: middle;
+}
+
+.bridge-dot.on {
+  background: #4caf50;
+  box-shadow: 0 0 4px #4caf50;
+}
+
+.bridge-owner {
+  font-size: 11px;
+  color: #999;
+  margin-right: 4px;
+}
+
 .toolbar-sep {
   color: #555;
   line-height: 30px;
