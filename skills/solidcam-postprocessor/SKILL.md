@@ -239,7 +239,7 @@ endp
 
 #### Spindle speed between operations of one tool (`@m_feed_spin`)
 
-SolidCAM calls `@m_feed_spin` when S (or F) changes between jobs that use the same tool; an empty or commented-out procedure means the new S never reaches the program (DMC635 3x and 4x, fixed 2026-11-27). `change(spin)` is **not reset by output** — it stays true after `@start_tool` printed S and on every later job, so testing it repeats `S… M3` after each tool change and at each job start. Compare with what was last written instead:
+SolidCAM calls `@m_feed_spin` when S (or F) changes between jobs that use the same tool, and inside a job when it switches to the finishing speed (operation Data: S rough 3500 / «Чистовая» S 4000 → `S4000` before the finish passes, back to 3500 after); an empty or commented-out procedure means the new S never reaches the program (DMC635 3x and 4x, fixed 2026-11-27). `change(spin)` is **not reset by output** — it stays true after `@start_tool` printed S and on every later job, so testing it repeats `S… M3` after each tool change and at each job start. Compare with what was last written instead:
 ```gppl
 @m_feed_spin
   if tool_direction eq CW then
@@ -256,7 +256,7 @@ endp
 
 #### `drill_upper_z` includes the safety distance
 
-SolidCAM gives `drill_upper_z` = Upper level + Safety distance (DMC635 3x, Flat: upper 3, safety 2 → 5). Sinumerik RFP (reference plane = top of the hole) is therefore `drill_upper_z − safety`. A post that leaves RFP empty (= 0) and puts the value into DPR is doubly wrong: 840D takes the depth from DPR when both DP and DPR are given (old DMC635_SIN: `CYCLE81 (50,,2,-1.502,3)` drilled to Z−3 instead of −1.502, feeding from Z2 inside the part). The 4-axis post uses `RFP = drill_upper_z` — 2 mm too high if the same holds there (not yet confirmed).
+SolidCAM gives `drill_upper_z` = Upper level + Safety distance (DMC635 3x, Flat: upper 3, safety 2 → 5). Sinumerik RFP (reference plane = top of the hole) is therefore `drill_upper_z − safety`. A post that leaves RFP empty (= 0) and puts the value into DPR is doubly wrong: 840D takes the depth from DPR when both DP and DPR are given (old DMC635_SIN: `CYCLE81 (50,,2,-1.502,3)` drilled to Z−3 instead of −1.502, feeding from Z2 inside the part). Confirmed on the 4-axis post too (4xx: upper 39.164, safety 2, `drill_upper_z` 41.164) and fixed there; on a flipped face (tool on −Z) SDIS is subtracted after the sign flip, i.e. on the tool side — not yet seen in a program.
 
 #### Drilling in indexing (Sinumerik MCALL cycles)
 
