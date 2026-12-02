@@ -333,6 +333,7 @@ html, body, #root {
   font-size: 12px;
 }
 
+.coord-display .tool-name { color: #fff59d; font-weight: bold; }
 .coord-display .mcs { color: #ff8a65; }
 .coord-display .wcs { color: #81c784; }
 .coord-display .part { color: #ce93d8; }

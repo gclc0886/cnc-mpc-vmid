@@ -35,10 +35,20 @@ export function CoordDisplay() {
   const categoryBadge = chain.machineCategory.replace(/_/g, ' ').toUpperCase()
   const pt = toolPath.length > 0 ? toolPath[currentStep] : undefined
   const [px, py, pz] = cnc.part
+  // Active tool (after M6) of the move this sample belongs to
+  const move = pt ? s.programMoves[pt.moveIndex] : undefined
+  const toolName = move?.tool.T ?? null
 
   return (
     <div className="coord-display">
       <div className="category-badge">{categoryBadge}</div>
+      {move && (
+        <div className="tool-name" title="Active tool (after M6) at this step: name, cutting edge D, length and radius used by the simulation">
+          {toolName === null ? 'T: —' : /^\d+$/.test(String(toolName)) ? `T${toolName}` : `T="${toolName}"`} D{move.tool.D}
+          {pt && pt.toolLen ? `  L=${pt.toolLen.toFixed(3)}` : ''}
+          {pt && pt.toolRadius ? `  R=${pt.toolRadius.toFixed(3)}` : ''}
+        </div>
+      )}
       <div className="mcs" title="Machine axis positions (as the control's MCS)">
         MCS: {formatLetters(cnc.mcs)}
       </div>
