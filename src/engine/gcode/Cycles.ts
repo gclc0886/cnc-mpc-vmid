@@ -13,12 +13,18 @@
  *   CYCLE85(RTP, RFP, SDIS, DP, DPR, DTB, FFR, RFF)
  *   CYCLE86(RTP, RFP, SDIS, DP, DPR, DTB, SDIR, RPA, RPO, RPAP, POSS)
  *   CYCLE87/88(RTP, RFP, SDIS, DP, DPR[, DTB], SDIR) · CYCLE89(RTP, RFP, SDIS, DP, DPR, DTB)
+ *
+ * Milling (moves in the working plane too, `kind: 'plane'`):
+ *   LONGHOLE(RTP, RFP, SDIS, DP, DPR, NUM, LENG, CPA, CPO, RAD, STA1, INDA, FFD, FFP1, MID, …)
+ *   — elongated holes (slot width = tool diameter) radial on a circle around (CPA, CPO).
  */
 
 export type CycleStep =
   | { kind: 'rapid'; w: number }
   | { kind: 'linear'; w: number; feed: number }
   | { kind: 'dwell'; seconds: number }
+  /** Move in the working plane (abscissa u, ordinate v), tool-axis coordinate unchanged. */
+  | { kind: 'plane'; rapid: boolean; u: number; v: number; feed?: number }
 
 export interface CycleIssue { severity: 'error' | 'warning' | 'info'; message: string }
 
@@ -28,6 +34,8 @@ export interface CycleContext {
   spindle: number
   /** Current tool-axis coordinate. */
   w: number
+  /** Active tool radius (milling cycles), 0 = unknown. */
+  toolRadius?: number
 }
 
 export interface CycleResult { steps: CycleStep[]; issues: CycleIssue[] }
@@ -38,7 +46,7 @@ const METRIC_PITCH: Record<number, number> = {
   24: 3, 27: 3, 30: 3.5, 33: 3.5, 36: 4, 39: 4, 42: 4.5, 45: 4.5, 48: 5,
 }
 
-export const SINUMERIK_CYCLES = new Set(['CYCLE81', 'CYCLE82', 'CYCLE83', 'CYCLE84', 'CYCLE840', 'CYCLE85', 'CYCLE86', 'CYCLE87', 'CYCLE88', 'CYCLE89'])
+export const SINUMERIK_CYCLES = new Set(['CYCLE81', 'CYCLE82', 'CYCLE83', 'CYCLE84', 'CYCLE840', 'CYCLE85', 'CYCLE86', 'CYCLE87', 'CYCLE88', 'CYCLE89', 'LONGHOLE'])
 
 /** Plan of one hole: approach, infeed (with optional pecking), dwell, way out. */
 interface DrillPlan {
@@ -225,8 +233,92 @@ export function expandSinumerikCycle(name: string, a: (number | undefined)[], ct
         steps: planSteps({ ...base, dwellBottom: dwellSeconds(a[5], ctx.spindle), out: { kind: 'feed', feed: F, to: safety } }),
         issues,
       }
+    case 'LONGHOLE':
+      return longHole(a, { rtp, rfp, safety, depth, F }, ctx, issues)
   }
   return null
+}
+
+/**
+ * LONGHOLE (840D classic order). Assumptions, until checked on a real control:
+ * - each slot lies radially at angle STA1 + k·INDA (INDA = 0 → 360°/NUM), from radius RAD
+ *   to RAD + LENG (outer contour; the tool centre runs from RAD + r to RAD + LENG − r);
+ * - the depth RFP → DP is split into equal infeeds of at most MID (MID = 0 → one infeed);
+ *   each infeed with FFD at the end the tool stands at, then FFP1 to the other end (reciprocating);
+ * - between slots: G0 to RTP, G0 above the next slot, G0 to RFP + SDIS.
+ * Parameters after MID (Operate: _CLP, modes …) are not interpreted.
+ */
+function longHole(
+  a: (number | undefined)[],
+  p: { rtp: number; rfp: number; safety: number; depth: number; F: number },
+  ctx: CycleContext, issues: CycleIssue[],
+): CycleResult {
+  const num = Math.round(a[5] ?? 0)
+  const leng = Math.abs(a[6] ?? 0)
+  const cpa = a[7] ?? 0, cpo = a[8] ?? 0
+  const rad = Math.abs(a[9] ?? 0)
+  const sta1 = a[10] ?? 0
+  const inda = a[11] || (num > 0 ? 360 / num : 0)
+  const ffd = a[12] || p.F
+  const ffp1 = a[13] || p.F
+  const mid = Math.abs(a[14] ?? 0)
+  const r = ctx.toolRadius ?? 0
+  if (num < 1) {
+    issues.push({ severity: 'error', message: 'LONGHOLE: NUM (6th parameter) must be at least 1' })
+    return { steps: [], issues }
+  }
+  if (!leng) {
+    issues.push({ severity: 'error', message: 'LONGHOLE: slot length LENG (7th parameter) is missing or zero' })
+    return { steps: [], issues }
+  }
+  if (leng < 2 * r - 1e-9) {
+    issues.push({ severity: 'error', message: `LONGHOLE: slot length LENG ${fmt(leng)} is shorter than the tool diameter ${fmt(2 * r)}` })
+    return { steps: [], issues }
+  }
+  if (r <= 0) issues.push({ severity: 'info', message: 'LONGHOLE: tool radius unknown (Setup → tool table) — the tool centre runs the full length LENG' })
+  if (a.slice(15).some(v => v !== undefined)) {
+    issues.push({ severity: 'info', message: `LONGHOLE: parameters after MID (${a.slice(15).map(v => v ?? '').join(', ')}) are not interpreted` })
+  }
+  issues.push({ severity: 'info', message: 'LONGHOLE: slot from RAD to RAD+LENG, reciprocating infeed at the slot ends — simulated by the 840D description, not checked on a control' })
+
+  const total = p.rfp - p.depth
+  const n = mid > 0 ? Math.max(1, Math.ceil(total / mid - 1e-9)) : 1
+  const dz = total / n
+  // FFD / FFP1 below 1 mm/min are not a real feed: SolidCAM posts write the plunge feed per
+  // revolution here. With the spindle on, read such a value as mm/rev × S and say so.
+  const feedOf = (name: string, f: number, len: number): number => {
+    if (!(f > 0 && f < 1)) return f
+    const asMin = `as ${fmt(f)} mm/min one move of ${fmt(len)} mm would take ${fmtTime((len / f) * 60)}`
+    if (ctx.spindle > 0) {
+      const mmMin = f * ctx.spindle
+      issues.push({ severity: 'warning', message: `LONGHOLE: ${name}=${fmt(f)} is below 1 mm/min — simulated as mm/rev × S${fmt(ctx.spindle)} = ${fmt(mmMin)} mm/min (${asMin}); check what the control reads` })
+      return mmMin
+    }
+    issues.push({ severity: 'warning', message: `LONGHOLE: ${name}=${fmt(f)} is below 1 mm/min and the spindle is off — simulated as mm/min, ${asMin}` })
+    return f
+  }
+  const feedIn = feedOf('FFD', ffd, dz)
+  const feedPlane = feedOf('FFP1', ffp1, Math.max(leng - 2 * r, 0))
+  const D = Math.PI / 180
+  const steps: CycleStep[] = []
+  if (ctx.w < p.rtp) steps.push({ kind: 'rapid', w: p.rtp })
+  for (let k = 0; k < num; k++) {
+    const ang = (sta1 + k * inda) * D
+    const c = Math.cos(ang), s = Math.sin(ang)
+    const r0 = rad + r, r1 = rad + leng - r
+    const ends: [number, number][] = [[cpa + r0 * c, cpo + r0 * s], [cpa + r1 * c, cpo + r1 * s]]
+    if (k > 0) steps.push({ kind: 'rapid', w: p.rtp })
+    steps.push({ kind: 'plane', rapid: true, u: ends[0][0], v: ends[0][1] })
+    steps.push({ kind: 'rapid', w: p.safety })
+    let at = 0
+    for (let i = 1; i <= n; i++) {
+      steps.push({ kind: 'linear', w: i === n ? p.depth : p.rfp - i * dz, feed: feedIn })
+      at = 1 - at
+      steps.push({ kind: 'plane', rapid: false, u: ends[at][0], v: ends[at][1], feed: feedPlane })
+    }
+  }
+  steps.push({ kind: 'rapid', w: p.rtp })
+  return { steps, issues }
 }
 
 // ─── Hole patterns ───────────────────────────────────────────────────────────
@@ -316,6 +408,10 @@ export function expandFanucCycle(c: FanucCycleArgs): CycleResult {
   }
   issues.push({ severity: 'warning', message: `G${c.code} canned cycle is not supported — ignored` })
   return { steps: [], issues }
+}
+
+function fmtTime(sec: number): string {
+  return sec >= 60 ? `${fmt(sec / 60)} min` : `${fmt(sec)} s`
 }
 
 function fmt(v: number): string {

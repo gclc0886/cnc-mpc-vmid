@@ -107,6 +107,60 @@ describe('MCALL', () => {
   })
 })
 
+describe('LONGHOLE', () => {
+  // User program (SolidCAM post, DMC635 4-axis): one slot per A index
+  const PROG = [
+    'G56 G90', 'T="FREZA 4"', 'M6', 'S3900 M3 M8', 'G0 Z120', 'M50', 'A0', 'X-64.5 Y0',
+    'MCALL LONGHOLE(80,44,1,32.5,,1,68.5,0,0,5,0,0,0.1,550,1,3,0,1100,1011,2)',
+    'M50', 'A0', '', 'M50', 'A120', '', 'M50', 'A240', 'MCALL', 'G0 Z120', 'M5 M9', 'X0 Y0', 'M50 A0', 'M30',
+  ].join('\n')
+  const setup = { workOffsets: { G56: { x: 0, y: 0, z: 0, a: 0, b: 0, c: 0 } }, tools: { 'FREZA 4': { length: 0, radius: 2 } } }
+
+  it('MCALL LONGHOLE mills one slot after every block with axes (A0 / A120 / A240)', () => {
+    const r = interpret(PROG, { setup } as never)
+    const cuts = r.moves.filter(m => m.kind === 'linear' && m.programmed === 'XY')
+    // 11.5 mm in 12 equal infeeds (MID=1), one pass along the slot per infeed, three slots
+    expect(cuts.length).toBe(36)
+    expect([...new Set(cuts.map(m => m.end.a))]).toEqual([0, 120, 240])
+    // tool centre from RAD + r to RAD + LENG − r on the X axis (STA1=0)
+    const xs = [...new Set(cuts.map(m => +m.end.x.toFixed(6)))].sort((p, q) => p - q)
+    expect(xs).toEqual([7, 71.5])
+    expect(cuts.every(m => Math.abs(m.end.y) < 1e-9 && m.feed === 550)).toBe(true)
+    const infeeds = r.moves.filter(m => m.kind === 'linear' && m.programmed === 'Z')
+    expect(infeeds.length).toBe(36)
+    expect(Math.min(...infeeds.map(m => m.end.z))).toBeCloseTo(32.5, 9)
+    expect(infeeds[0].end.z).toBeCloseTo(44 - 11.5 / 12, 9)
+    // FFD=0.1 with S3900 → read as mm/rev: 390 mm/min
+    expect(infeeds.every(m => Math.abs(m.feed - 390) < 1e-9)).toBe(true)
+    // the slot starts from RFP + SDIS and ends at RTP
+    const firstCut = r.moves.indexOf(infeeds[0])
+    expect(r.moves[firstCut - 1].end.z).toBe(45)
+    expect(r.moves.filter(m => m.end.a === 0).some(m => m.kind === 'rapid' && m.end.z === 80)).toBe(true)
+  })
+
+  it('reports the suspicious FFD and the uninterpreted tail parameters, no errors', () => {
+    const d = interpret(PROG, { setup } as never).diagnostics
+    expect(d.filter(x => x.severity === 'error')).toEqual([])
+    expect(d.some(x => /FFD=0.1 is below 1 mm\/min — simulated as mm\/rev × S3900 = 390 mm\/min \(as 0.1 mm\/min one move of 0.958 mm would take 9.583 min\)/.test(x.message))).toBe(true)
+    expect(d.some(x => /parameters after MID \(3, 0, 1100, 1011, 2\)/.test(x.message))).toBe(true)
+  })
+
+  it('NUM slots on a circle with INDA=0, alternating ends, one infeed without MID', () => {
+    const r = expandSinumerikCycle('LONGHOLE', [10, 0, 1, -3, undefined, 4, 20, 0, 0, 30, 0, 0, 50, 200, 0], { feed: 100, spindle: 0, w: 50, toolRadius: 5 })!
+    const planeCuts = r.steps.filter(s => s.kind === 'plane' && !s.rapid) as { u: number; v: number }[]
+    expect(planeCuts.length).toBe(4)
+    const starts = r.steps.filter(s => s.kind === 'plane' && s.rapid).map(s => s.kind === 'plane' ? [+s.u.toFixed(6) + 0, +s.v.toFixed(6) + 0] : [])
+    expect(starts).toEqual([[35, 0], [0, 35], [-35, 0], [0, -35]])
+    expect(planeCuts.map(s => [+s.u.toFixed(6) + 0, +s.v.toFixed(6) + 0])).toEqual([[45, 0], [0, 45], [-45, 0], [0, -45]])
+  })
+
+  it('slot shorter than the tool diameter is an error', () => {
+    const r = expandSinumerikCycle('LONGHOLE', [10, 0, 1, -3, undefined, 1, 8, 0, 0, 30], { feed: 100, spindle: 0, w: 50, toolRadius: 5 })!
+    expect(r.steps).toEqual([])
+    expect(r.issues.some(i => i.severity === 'error' && /shorter than the tool diameter/.test(i.message))).toBe(true)
+  })
+})
+
 describe('Fanuc canned cycles', () => {
   const F = (body: string) => `O1 (T)\n${body}`
 

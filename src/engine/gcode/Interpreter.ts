@@ -449,7 +449,10 @@ export function interpret(text: string, opts: InterpretOptions = {}): InterpretR
               if (modalCycle && !modalCycle.used) warnUnusedCycle(modalCycle)
               modalCycle = { name: n, args, line, used: false }
               // Check the parameters now: a wrong order shows up even if no hole follows
-              const probe = expandSinumerikCycle(n, args, { feed: feed || 100, spindle, w: 0 })
+              const probe = expandSinumerikCycle(n, args, {
+                feed: feed || 100, spindle, w: 0,
+                toolRadius: (setup && activeTool !== null ? setup.tools[activeTool]?.radius : undefined) ?? 0,
+              })
               reportCycleIssues(probe?.issues ?? [], line, `${n}@${line}`)
             } else {
               cycleNow = { name: n, args }
@@ -730,6 +733,17 @@ export function interpret(text: string, opts: InterpretOptions = {}): InterpretR
           moves.push({ ...baseMove(), kind: 'dwell', start: { ...pos }, end: { ...pos }, dwell: st.seconds, programmed: '' })
           continue
         }
+        if (st.kind === 'plane') {
+          const [uk, vk] = PLANE_AXES[plane]
+          if (Math.abs(st.u - pos[uk]) < 1e-9 && Math.abs(st.v - pos[vk]) < 1e-9) continue
+          const end: Pos6 = { ...pos, [uk]: st.u, [vk]: st.v }
+          moves.push({
+            ...baseMove(), kind: st.rapid ? 'rapid' : 'linear', start: { ...pos }, end, programmed: (uk + vk).toUpperCase(),
+            ...(!st.rapid && st.feed ? { feed: st.feed, feedMode: 'G94' as const } : {}),
+          })
+          Object.assign(pos, end)
+          continue
+        }
         if (Math.abs(st.w - pos[k]) < 1e-9) continue
         const end: Pos6 = { ...pos, [k]: st.w }
         moves.push({
@@ -741,7 +755,7 @@ export function interpret(text: string, opts: InterpretOptions = {}): InterpretR
     }
     const feedMmMin = feedMode === 'G95' ? feed * spindle : feed
     const runSinumerik = (c: { name: string; args: (number | undefined)[] }, key: string) => {
-      const r = expandSinumerikCycle(c.name, c.args, { feed: feedMmMin, spindle, w: pos[TOOL_KEY[plane]] })
+      const r = expandSinumerikCycle(c.name, c.args, { feed: feedMmMin, spindle, w: pos[TOOL_KEY[plane]], toolRadius: xf.toolRadius })
       if (!r) return
       reportCycleIssues(r.issues, line, key)
       runCycle(r.steps)
