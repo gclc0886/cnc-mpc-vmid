@@ -40,6 +40,7 @@ Claude Code  <-->  MCP Server (stdio, Node.js)
 - **Tool trace**: `src/visualization/ToolPath.tsx` draws `pathKin` in the table leaf frame ("on part", moves with the table) or machine frame; whole program faint, executed part bright, out-of-limit red; progress updated in `useFrame`
 - **Playback**: real time × speed (1/5/20/100/500×), `stepAtTime` binary search; panels re-render ≤10 Hz via `useLiveVersion`; editor is CodeMirror 6 (`GCodeEditor.tsx`) with exec-line decoration, diagnostics in the gutter, double-click = jump to line
 - **Learn tab** (`LearnPanel.tsx`, `src/engine/ChainExplain.ts`): every node of the workpiece and tool chains with its formula L = offset · motion, local and world matrices, the tool-length step and Inv(table) · tip; clicking a node sets `selectedNode` → `NodeHighlight` in 3D (axis arrow through the rotation centre). "With / without transformation": the store re-runs the program with `ignoreKinematics` (TRAORI/CYCLE800 off), draws that trace dashed magenta and reports the largest tip difference (`compareTraces`)
+- **Files & history** (`src/api/RecentFiles.ts`, `src/api/FileActions.ts`, `ProgramsPanel.tsx`): the last VMID opened in the dialog is loaded on start (only when no machine is loaded yet; a failed parse forgets it, a missing file shows a note in the toolbar); «Open…» in the editor header and the **Programs** tab open G-code (UTF-8, else Windows-1251), every opened program goes on top of the history (30 entries; × removes, Clear empties; files on disk are never touched). Electron: list in `userData/recent-files.json`, kept by `electron/main.js` (`remember-file` only for paths picked in the dialog, `read-recent` only for listed paths); browser: localStorage with the text. Programs loaded by MCP show their name in the editor but are not added to the history
 - **Presets**: table-chain axis vectors follow ISO 841 (X+ moves the table −X, table A = (−1,0,0)), see the note in `machinePresets.ts`
 
 ## Data Model
@@ -183,7 +184,7 @@ The VMID loader (`VMIDLoader.ts`) handles SolidCAM Virtual Machine ID format:
 | `run_to_line` | `line` | Pause at the first motion at/after a source line, return step info |
 | `set_playback_speed` | `speed` | 1, 5, 20, 100 or 500 × real time |
 | `set_camera_view` | `view` | iso, front, top, right, left, fit (frame the path) |
-| `set_panel` | `panel`, `node?` | Open controls/setup/learn/configurator; highlight a chain node in 3D |
+| `set_panel` | `panel`, `node?` | Open controls/setup/ranges/programs/learn/configurator; highlight a chain node in 3D |
 | `explain_chain` | — | Node-by-node forward kinematics (formulas, local matrices, world origin/rotation, relative matrix) |
 | `compare_without_transformations` | `show?` | Largest tool-tip difference if TRAORI/CYCLE800 were absent; `show` draws that trace |
 

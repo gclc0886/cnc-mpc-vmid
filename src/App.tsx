@@ -9,7 +9,9 @@ import { AxisRangesPanel } from './components/AxisRangesPanel'
 import { LearnPanel } from './components/LearnPanel'
 import { usePlaybackLoop } from './hooks/usePlaybackLoop'
 import { PlaybackControls } from './components/PlaybackControls'
-import { parseVMID, exportVMID } from './engine/VMIDLoader'
+import { exportVMID } from './engine/VMIDLoader'
+import { openVmidDialog, loadStartupVmid } from './api/FileActions'
+import { ProgramsPanel } from './components/ProgramsPanel'
 import { useShallow } from 'zustand/react/shallow'
 import { useMachineStore } from './store/useMachineStore'
 import { CoordDisplay } from './components/CoordDisplay'
@@ -22,9 +24,9 @@ function App() {
   usePlaybackLoop()
 
   // Only slow-changing state here: playback updates go to the panels that show them
-  const { chain, machineName, machineInfo, loadPreset, loadConfig, resetAxes, requestCameraView } = useMachineStore(useShallow(s => ({
+  const { chain, machineName, machineInfo, loadPreset, resetAxes, requestCameraView } = useMachineStore(useShallow(s => ({
     chain: s.chain, machineName: s.machineName, machineInfo: s.machineInfo,
-    loadPreset: s.loadPreset, loadConfig: s.loadConfig, resetAxes: s.resetAxes,
+    loadPreset: s.loadPreset, resetAxes: s.resetAxes,
     requestCameraView: s.requestCameraView,
   })))
 
@@ -39,6 +41,12 @@ function App() {
   useEffect(() => {
     initBridge()
     return onConnectionChange(setBridge)
+  }, [])
+
+  // Last VMID on start (once; skipped if a machine is already there)
+  const [startupNote, setStartupNote] = useState<string | null>(null)
+  useEffect(() => {
+    loadStartupVmid().then(note => { if (note) setStartupNote(note) })
   }, [])
 
   // Resize handlers
@@ -62,43 +70,6 @@ function App() {
       window.removeEventListener('mouseup', onMouseUp)
     }
   }, [])
-
-  // Load VMID file
-  const loadVMID = useCallback(async () => {
-    try {
-      let xmlContent: string | null = null
-
-      if (window.electronAPI) {
-        const filePath = await window.electronAPI.openFileDialog({
-          filters: [{ name: 'VMID Files', extensions: ['vmid'] }],
-        })
-        if (!filePath) return
-        const result = await window.electronAPI.readFile(filePath)
-        if (typeof result === 'string') xmlContent = result
-      } else {
-        const input = document.createElement('input')
-        input.type = 'file'
-        input.accept = '.vmid'
-        xmlContent = await new Promise<string | null>((resolve) => {
-          input.onchange = () => {
-            const file = input.files?.[0]
-            if (!file) { resolve(null); return }
-            const reader = new FileReader()
-            reader.onload = () => resolve(reader.result as string)
-            reader.readAsText(file)
-          }
-          input.click()
-        })
-      }
-
-      if (!xmlContent) return
-      const config = parseVMID(xmlContent)
-      loadConfig(config)
-    } catch (err) {
-      console.error('Failed to load VMID:', err)
-      alert(`Error loading VMID: ${err}`)
-    }
-  }, [loadConfig])
 
   // Save VMID file
   const saveVMID = useCallback(async () => {
@@ -146,8 +117,11 @@ function App() {
           {PRESET_NAMES.map(p => (
             <button key={p.key} onClick={() => loadPreset(p.key)}>{p.label}</button>
           ))}
-          <button onClick={loadVMID}>VMID</button>
+          <button onClick={openVmidDialog} title="Open a VMID file; it is loaded again on the next start">VMID</button>
           <button onClick={saveVMID} disabled={!chain}>Save VMID</button>
+          {startupNote && (
+            <span className="toolbar-note" title={startupNote} onClick={() => setStartupNote(null)}>⚠ {startupNote}</span>
+          )}
           <span className="toolbar-sep">|</span>
           <button onClick={resetAxes} disabled={!chain}>Reset</button>
           <span className="toolbar-sep">|</span>
@@ -206,6 +180,12 @@ function App() {
             Ranges
           </button>
           <button
+            className={`tab-btn ${sideTab === 'programs' ? 'active' : ''}`}
+            onClick={() => setSideTab('programs')}
+          >
+            Programs
+          </button>
+          <button
             className={`tab-btn ${sideTab === 'learn' ? 'active' : ''}`}
             onClick={() => setSideTab('learn')}
           >
@@ -239,6 +219,8 @@ function App() {
         )}
 
         {sideTab === 'ranges' && <AxisRangesPanel />}
+
+        {sideTab === 'programs' && <ProgramsPanel />}
 
         {sideTab === 'learn' && (
           <LearnPanel />

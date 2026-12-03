@@ -282,8 +282,9 @@ const handlers: Handlers = {
 
   // --- G-code ---
 
-  load_gcode: ({ gcode }) => {
-    store().setGcode(gcode)
+  load_gcode: ({ gcode, path }) => {
+    const name = path ? path.split(/[\\/]/).pop() ?? path : null
+    useMachineStore.setState({ gcode, gcodeFile: name ? { name, path: path ?? null, text: gcode } : null })
     return { success: true }
   },
 

@@ -47,14 +47,54 @@ function createWindow() {
   }
 }
 
-/** VMIDs are often ISO-8859-1 (declared in the header); otherwise UTF-8 with a latin1 fallback. */
-function decodeText(buf) {
+/**
+ * VMIDs are often ISO-8859-1 (declared in the header); otherwise UTF-8. Fallback when the
+ * bytes are not UTF-8: latin1 for VMIDs, Windows-1251 for G-code (Russian comments).
+ */
+function decodeText(buf, fallback = 'latin1') {
   const head = buf.subarray(0, 200).toString('latin1')
   if (/encoding\s*=\s*"(ISO-8859-1|latin1)"/i.test(head)) return buf.toString('latin1')
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^﻿/, '')
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, '')
   } catch {
-    return buf.toString('latin1')
+    try { return new TextDecoder(fallback).decode(buf) } catch { return buf.toString('latin1') }
+  }
+}
+
+/*
+ * Recent files, kept in userData/recent-files.json: the last VMID (loaded on start) and the
+ * G-code history. A path gets in only after the user picked it in the Open dialog and the
+ * renderer loaded it (remember-file); read-recent reads only paths on that list.
+ */
+const MAX_RECENT_PROGRAMS = 30
+const recentPath = () => path.join(app.getPath('userData'), 'recent-files.json')
+function loadRecent() {
+  try {
+    const r = JSON.parse(fs.readFileSync(recentPath(), 'utf-8'))
+    return {
+      lastVmid: typeof r.lastVmid === 'string' ? r.lastVmid : null,
+      programs: Array.isArray(r.programs)
+        ? r.programs.filter(p => p && typeof p.path === 'string').map(p => ({ path: p.path, openedAt: Number(p.openedAt) || 0 }))
+        : [],
+    }
+  } catch {
+    return { lastVmid: null, programs: [] }
+  }
+}
+function saveRecent(r) {
+  try {
+    fs.mkdirSync(path.dirname(recentPath()), { recursive: true })
+    fs.writeFileSync(recentPath(), JSON.stringify(r, null, 2), 'utf-8')
+  } catch (err) {
+    console.error('[recent] save failed:', err.message)
+  }
+}
+function fileInfo(p) {
+  try {
+    const st = fs.statSync(p)
+    return { exists: st.isFile(), size: st.size, mtime: st.mtimeMs }
+  } catch {
+    return { exists: false, size: 0, mtime: 0 }
   }
 }
 
@@ -77,10 +117,56 @@ ipcMain.handle('open-file-dialog', async (_event, options) => {
 ipcMain.handle('read-file', async (_event, filePath) => {
   if (!grantedRead.has(key(filePath))) return { error: 'Access denied: choose the file in the Open dialog' }
   try {
-    return decodeText(fs.readFileSync(filePath))
+    return decodeText(fs.readFileSync(filePath), /\.vmid$/i.test(filePath) ? 'latin1' : 'windows-1251')
   } catch (err) {
     return { error: err.message }
   }
+})
+
+// IPC: Remember a file the renderer loaded successfully (only files picked in the Open dialog)
+ipcMain.handle('remember-file', async (_event, kind, filePath) => {
+  if (!grantedRead.has(key(filePath))) return { error: 'Access denied: choose the file in the Open dialog' }
+  const r = loadRecent()
+  const full = path.resolve(String(filePath))
+  if (kind === 'vmid') r.lastVmid = full
+  else if (kind === 'gcode') {
+    r.programs = [{ path: full, openedAt: Date.now() }, ...r.programs.filter(p => key(p.path) !== key(full))].slice(0, MAX_RECENT_PROGRAMS)
+  } else return { error: `Unknown kind ${kind}` }
+  saveRecent(r)
+  return { success: true }
+})
+
+// IPC: Recent files with their state on disk
+ipcMain.handle('get-recent', async () => {
+  const r = loadRecent()
+  return {
+    lastVmid: r.lastVmid ? { path: r.lastVmid, ...fileInfo(r.lastVmid) } : null,
+    programs: r.programs.map(p => ({ ...p, ...fileInfo(p.path) })),
+  }
+})
+
+// IPC: Read a file from the recent list (last VMID or G-code history)
+ipcMain.handle('read-recent', async (_event, filePath) => {
+  const r = loadRecent()
+  const k = key(filePath)
+  const isVmid = r.lastVmid !== null && key(r.lastVmid) === k
+  if (!isVmid && !r.programs.some(p => key(p.path) === k)) return { error: 'Access denied: not in the recent files' }
+  try {
+    const text = decodeText(fs.readFileSync(filePath), isVmid ? 'latin1' : 'windows-1251')
+    grantedRead.add(k)
+    return text
+  } catch (err) {
+    return { error: err.message }
+  }
+})
+
+// IPC: Drop entries from the G-code history (one path, or all when no path); the last VMID with kind 'vmid'
+ipcMain.handle('forget-recent', async (_event, kind, filePath) => {
+  const r = loadRecent()
+  if (kind === 'vmid') r.lastVmid = null
+  else r.programs = filePath ? r.programs.filter(p => key(p.path) !== key(filePath)) : []
+  saveRecent(r)
+  return { success: true }
 })
 
 // IPC: Save file dialog (grants write access to the chosen path)

@@ -134,7 +134,8 @@ export interface BridgeMethods {
   reset_axes: { params: NoParams; result: Ok }
 
   // --- G-code ---
-  load_gcode: { params: { gcode: string }; result: Ok }
+  /** `path`: file the text was read from (shown in the editor header). */
+  load_gcode: { params: { gcode: string; path?: string }; result: Ok }
   parse_gcode: { params: NoParams; result: ParseSummary }
 
   // --- Animation ---

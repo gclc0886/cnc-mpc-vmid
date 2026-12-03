@@ -304,7 +304,7 @@ server.tool('load_gcode_file', 'Read a G-code file from disk (UTF-8 or Windows-1
   parse: z.boolean().optional().describe('Parse after loading (default true)'),
 }, async ({ path, parse }) => {
   const gcode = await readTextFile(path, 'windows-1251')
-  await sendCommand('load_gcode', { gcode }, 30000)
+  await sendCommand('load_gcode', { gcode, path }, 30000)
   const lines = gcode.split('\n').length
   if (parse === false) return text(`Loaded ${lines} lines from ${path}`)
   const res = await sendCommand('parse_gcode', {}, 60000)
@@ -470,8 +470,8 @@ server.tool('compare_without_transformations', 'Run the current program as if TR
 
 // ===== Group J: View =====
 
-server.tool('set_panel', 'Open a side panel tab (controls, setup, ranges, learn, configurator); optionally highlight a chain node by axis name (null clears)', {
-  panel: z.enum(['controls', 'setup', 'ranges', 'learn', 'configurator']),
+server.tool('set_panel', 'Open a side panel tab (controls, setup, ranges, programs, learn, configurator); optionally highlight a chain node by axis name (null clears)', {
+  panel: z.enum(['controls', 'setup', 'ranges', 'programs', 'learn', 'configurator']),
   node: z.string().nullable().optional().describe('Axis name to highlight in 3D, e.g. "A"'),
 }, async ({ panel, node }) => {
   await sendCommand('set_panel', { panel, node })

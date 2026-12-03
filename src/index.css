@@ -736,3 +736,28 @@ html, body, #root {
 .playback-diagnostics li.diag-error { border-left-color: #ff5252; }
 .playback-diagnostics li.diag-warning { border-left-color: #ffb74d; }
 .playback-diagnostics li.diag-info { border-left-color: #4fc3f7; color: #888; }
+
+/* Toolbar note (start-up VMID problem), editor header with the program file */
+.toolbar-note { color: #ffb74d; font-size: 11px; line-height: 30px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.gcode-header { display: flex; align-items: center; gap: 8px; }
+.gcode-header > span:last-child { margin-left: auto; }
+.gcode-open-btn { font-size: 11px; padding: 1px 8px; text-transform: none; letter-spacing: 0; }
+.gcode-file-name { color: #fff59d; text-transform: none; letter-spacing: 0; font-weight: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Programs tab: G-code history */
+.programs-panel { font-size: 11px; }
+.programs-actions { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+.programs-clear { margin-left: auto; font-size: 11px; }
+.programs-filter { width: 100%; box-sizing: border-box; margin-bottom: 6px; padding: 4px 6px; background: #1a1d2b; color: #ddd; border: 1px solid #303548; border-radius: 3px; }
+.programs-empty { color: #a6acba; line-height: 1.5; }
+.programs-list { list-style: none; margin: 0; padding: 0; }
+.programs-list li { display: flex; align-items: stretch; border-bottom: 1px solid #303548; }
+.programs-list li.active { background: rgba(79, 195, 247, 0.12); }
+.programs-list li.missing .programs-name { color: #888; text-decoration: line-through; }
+.programs-open { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; padding: 5px 4px; background: none; border: none; color: inherit; cursor: pointer; }
+.programs-open:hover:not(:disabled) { background: rgba(255, 255, 255, 0.05); }
+.programs-open:disabled { cursor: default; }
+.programs-name { color: #e0e0e0; font-weight: bold; }
+.programs-dir, .programs-meta { color: #8a90a0; font-size: 10px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.programs-forget { background: none; border: none; color: #8a90a0; font-size: 14px; padding: 0 8px; cursor: pointer; }
+.programs-forget:hover { color: #ef5350; }

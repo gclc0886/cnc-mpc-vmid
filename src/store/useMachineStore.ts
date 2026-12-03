@@ -19,8 +19,11 @@ export type TraceFrame = 'work' | 'world'
 export const PLAYBACK_SPEEDS = [1, 5, 20, 100, 500] as const
 
 /** Side panel tabs. */
-export type SideTab = 'controls' | 'setup' | 'ranges' | 'learn' | 'configurator'
-export const SIDE_TABS: SideTab[] = ['controls', 'setup', 'ranges', 'learn', 'configurator']
+export type SideTab = 'controls' | 'setup' | 'ranges' | 'programs' | 'learn' | 'configurator'
+export const SIDE_TABS: SideTab[] = ['controls', 'setup', 'ranges', 'programs', 'learn', 'configurator']
+
+/** File the editor text came from (name for the header; text to show unsaved edits). */
+export interface GcodeFile { name: string; path: string | null; text: string }
 
 /** Camera presets: direction in CNC coordinates; 'fit' keeps the direction and frames the trace. */
 export type CameraView = 'iso' | 'front' | 'top' | 'right' | 'left' | 'fit'
@@ -130,6 +133,13 @@ interface MachineStore {
 
   // G-code actions
   setGcode: (gcode: string) => void
+  /** Program file shown in the editor header; null = typed or loaded as text. */
+  gcodeFile: GcodeFile | null
+  /** Put a program read from a file into the editor and parse it. */
+  openProgram: (file: GcodeFile) => void
+  /** Bumped when the recent-programs list changes on disk (Programs tab reloads it). */
+  recentVersion: number
+  bumpRecent: () => void
   /** Parse and simulate the program; `keepStep` stays at (or near) the current step. */
   parseGcode: (opts?: { keepStep?: boolean }) => void
   setCurrentStep: (step: number) => void
@@ -203,6 +213,8 @@ export const useMachineStore = create<MachineStore>((set, get) => ({
   version: 0,
 
   gcode: DEFAULT_GCODE,
+  gcodeFile: null,
+  recentVersion: 0,
   parsedGcode: null,
   parsedBlocks: [],
   toolPath: [],
@@ -301,6 +313,11 @@ export const useMachineStore = create<MachineStore>((set, get) => ({
   bumpVersion: () => set({ version: get().version + 1 }),
 
   setGcode: (gcode) => set({ gcode }),
+  openProgram: (file) => {
+    set({ gcode: file.text, gcodeFile: file, isPlaying: false })
+    get().parseGcode()
+  },
+  bumpRecent: () => set({ recentVersion: get().recentVersion + 1 }),
 
   parseGcode: (opts) => {
     const { gcode, chain, axisMapping, workOffsets, tools } = get()

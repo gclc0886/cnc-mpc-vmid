@@ -8,7 +8,9 @@ import { StreamLanguage, syntaxHighlighting, HighlightStyle } from '@codemirror/
 import { lintGutter, setDiagnostics } from '@codemirror/lint'
 import type { Diagnostic as CmDiagnostic } from '@codemirror/lint'
 import { tags as t } from '@lezer/highlight'
+import { useShallow } from 'zustand/react/shallow'
 import { useMachineStore } from '../store/useMachineStore'
+import { openProgramDialog } from '../api/FileActions'
 
 // ─── Syntax: Sinumerik / Fanuc words ─────────────────────────────────────────
 
@@ -93,6 +95,19 @@ function toCmDiagnostics(state: EditorState): CmDiagnostic[] {
     out.push({ from: line.from, to: line.to, severity: d.severity, message: d.message })
   }
   return out
+}
+
+/** File name of the program in the editor; * when the text was edited after opening. */
+function ProgramName() {
+  const { file, modified } = useMachineStore(useShallow(s => ({
+    file: s.gcodeFile, modified: s.gcodeFile !== null && s.gcode !== s.gcodeFile.text,
+  })))
+  if (!file) return null
+  return (
+    <span className="gcode-file-name" title={file.path ?? file.name}>
+      {file.name}{modified ? ' *' : ''}
+    </span>
+  )
 }
 
 /**
@@ -183,8 +198,12 @@ export function GCodeEditor() {
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <div className="panel-header" style={{ padding: '4px 8px' }}>
+      <div className="panel-header gcode-header" style={{ padding: '4px 8px' }}>
         G-Code Editor
+        <button className="gcode-open-btn" onClick={openProgramDialog} title="Open a G-code program from a file (it is added to the Programs history)">
+          Open…
+        </button>
+        <ProgramName />
         <span style={{ float: 'right', color: '#81c784' }} title="Double-click a line to jump playback there">
           {line > 0 ? `Line: ${line}` : 'double-click a line to jump'}
         </span>

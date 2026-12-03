@@ -7,7 +7,16 @@ interface ElectronAPI {
   saveFileDialog: (options?: object) => Promise<string | null>
   capturePage?: (options?: { width?: number }) =>
     Promise<{ data: string; width: number; height: number } | { error: string }>
+  rememberFile?: (kind: 'vmid' | 'gcode', filePath: string) => Promise<{ success?: boolean; error?: string }>
+  getRecent?: () => Promise<{
+    lastVmid: RecentFileInfo | null
+    programs: (RecentFileInfo & { openedAt: number })[]
+  }>
+  readRecent?: (filePath: string) => Promise<string | { error: string }>
+  forgetRecent?: (kind: 'vmid' | 'gcode', filePath?: string) => Promise<{ success?: boolean }>
 }
+
+interface RecentFileInfo { path: string; exists: boolean; size: number; mtime: number }
 
 interface Window {
   electronAPI?: ElectronAPI
